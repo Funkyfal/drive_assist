@@ -20,3 +20,4 @@ rootProject.name = "drive_assist"
 include ":drivemem"
 include ":owwprobe"
 include ':assistcore'
+include ":assistapp"

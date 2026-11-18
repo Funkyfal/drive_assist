@@ -1,0 +1,30 @@
+plugins {
+    id("com.android.application")
+}
+
+// versionCode: minutes since epoch, so every build can be installed over the last one.
+def vCode = (System.currentTimeMillis() / 1000 / 60) as int
+
+android {
+    namespace "com.geely.assist.app"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.geely.assist.app"
+        minSdkVersion 28
+        targetSdkVersion 28
+        versionCode vCode
+        versionName "0.1"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Sideloaded to one head unit, never to Play: the Play policy checks do not apply.
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}

@@ -19,6 +19,8 @@
     <uses-permission android:name="android.car.permission.CAR_ENERGY" />
     <uses-permission android:name="android.car.permission.CAR_MILEAGE" />
     <uses-permission android:name="android.car.permission.CAR_EXTERIOR_ENVIRONMENT" />
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_SEATS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -37,6 +39,12 @@
 
     <application android:name=".HelperApp" android:label="ModeHelper" android:allowBackup="false">
         <service android:name=".ModeHelperService" android:exported="false" />
+
+        <!-- The app's door into the helper (settings and live readings). -->
+        <provider android:name=".SettingsProvider"
+            android:authorities="com.geely.modehelper.settings"
+            android:exported="true"
+            android:permission="com.geely.modehelper.permission.CONTROL" />
 
         <!-- System broadcasts and own alarms only; no permission possible here. -->
         <receiver android:name=".BootReceiver" android:exported="true">

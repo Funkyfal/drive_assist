@@ -27,5 +27,10 @@ public class HelperApp extends Application {
         } catch (Throwable t) {
             Log.w(CarMode.TAG, "mode memory did not start: " + t);
         }
+        try {
+            SeatHeatAutomation.start(this);
+        } catch (Throwable t) {
+            Log.w(CarMode.TAG, "seat heat did not start: " + t);
+        }
     }
 }
