@@ -6,31 +6,32 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
 
+import com.geely.assist.core.DoorPresence;
 import com.geely.assist.core.OnOffTracker;
 import com.geely.assist.core.SeatHeatRule;
 import com.geely.assist.core.SeatPresence;
 
 /**
- * Switches a seat's heating on when someone sits down and off when they leave
- * (see SeatHeatRule). Settings per seat live in SharedPreferences "seat":
- * drv_enabled, drv_level, psg_enabled, psg_level (level 1..3). It acts only
- * while the car is on, writes only the seat-heating property of the two front
- * seats, and logs every change of the signals it looks at to EventLog.
+ * Seat heating that follows a person (see SeatHeatRule). Settings per seat live
+ * in SharedPreferences "seat": drv_/psg_ enabled, level (constant level 1..3),
+ * adaptive (strong, medium, weak), a1 and a2 (minutes of the first two stages).
+ * It acts only while the car is on, writes only the seat-heating property of the
+ * two front seats, and logs every change of the signals it looks at to EventLog.
  *
- * "Someone is there" comes from the seat belt (and the passenger occupancy
- * sensor). This is a stop-gap: the door state is logged too, but never used.
+ * "Someone is there": the driver's seat belt; for the passenger, who has no
+ * working sensor on this car, the door (see DoorPresence), experimental.
  */
 final class SeatHeatAutomation {
     static final String TAG = CarMode.TAG;
 
     /** HVAC_SEAT_TEMPERATURE per seat area: 0 off, 1 weak, 2 medium, 3 strong. */
     static final int PROP_SEAT_HEAT = 356517131;
-    /** Seat-belt state, 0 when nobody is belted (catalog: 1 buckled for the driver, 2 for the passenger). */
+    /** Seat-belt state, 0 when nobody is belted. Works for the driver only on this car. */
     static final int PROP_BELT_DRIVER = 557884820;
     static final int PROP_BELT_PASSENGER = 557884821;
-    /** Front passenger occupancy sensor from the catalog, 1 = occupied. Did not react in the first test. */
+    /** Front passenger occupancy sensor from the catalog; silent on this car. */
     static final int PROP_PASSENGER_OCCUPANCY = 557885046;
-    /** Per door area (1, 4, 16, 64): 1 open, 2 closed. NOT seat occupancy; logged for diagnosis only. */
+    /** Per door area (1, 4, 16, 64): 1 open, 2 closed. */
     static final int PROP_DOOR_OPEN = 641736873;
     static final int AREA_DRIVER = 1, AREA_PASSENGER = 4;
     static final String DRIVER = "drv", PASSENGER = "psg";
@@ -38,6 +39,7 @@ final class SeatHeatAutomation {
     private static final String PREFS = "seat";
     private static final long TICK_MS = 1_000L;
     private static final long RETRY_MS = 15_000L;
+    private static final int DEFAULT_STAGE_MIN = 2;
 
     private static SeatHeatAutomation instance;
 
@@ -55,9 +57,9 @@ final class SeatHeatAutomation {
     private final Thread thread;
     private volatile boolean running = true;
     private final OnOffTracker vehicle = new OnOffTracker(ModeMemory.VEHICLE_ON);
-    private final Seat driver = new Seat(DRIVER, AREA_DRIVER, PROP_BELT_DRIVER, 0);
+    private final Seat driver = new Seat(DRIVER, AREA_DRIVER, PROP_BELT_DRIVER, 0, false);
     private final Seat passenger = new Seat(PASSENGER, AREA_PASSENGER, PROP_BELT_PASSENGER,
-            PROP_PASSENGER_OCCUPANCY);
+            PROP_PASSENGER_OCCUPANCY, true);
     private int blindTicks;
     private boolean linked;
 
@@ -77,17 +79,27 @@ final class SeatHeatAutomation {
     }
 
     /** Changes a seat's settings; null leaves a value alone. False if the input is not valid. */
-    synchronized boolean set(String seat, Boolean enabled, Integer level) {
+    synchronized boolean set(String seat, Boolean enabled, Integer level, Boolean adaptive,
+                             Integer a1, Integer a2) {
         Seat s = seatByKey(seat);
-        if (s == null || (level != null && (level < 1 || level > 3))) {
-            EventLog.i("seat: settings refused: seat=" + seat + " enabled=" + enabled + " level=" + level);
+        boolean bad = s == null
+                || (level != null && (level < 1 || level > 3))
+                || (a1 != null && (a1 < 1 || a1 > 30))
+                || (a2 != null && (a2 < 1 || a2 > 30));
+        if (bad) {
+            EventLog.i("seat: settings refused: seat=" + seat + " enabled=" + enabled + " level=" + level
+                    + " adaptive=" + adaptive + " a1=" + a1 + " a2=" + a2);
             return false;
         }
         SharedPreferences.Editor e = prefs.edit();
         if (enabled != null) e.putBoolean(seat + "_enabled", enabled);
         if (level != null) e.putInt(seat + "_level", level);
+        if (adaptive != null) e.putBoolean(seat + "_adaptive", adaptive);
+        if (a1 != null) e.putInt(seat + "_a1", a1);
+        if (a2 != null) e.putInt(seat + "_a2", a2);
         e.apply();
-        EventLog.i("seat: " + seat + " settings enabled=" + enabled + " level=" + level);
+        EventLog.i("seat: " + seat + " settings enabled=" + enabled + " level=" + level
+                + " adaptive=" + adaptive + " a1=" + a1 + " a2=" + a2);
         return true;
     }
 
@@ -114,6 +126,9 @@ final class SeatHeatAutomation {
         for (Seat s : new Seat[] {driver, passenger}) {
             b.putBoolean(s.key + "_enabled", prefs.getBoolean(s.key + "_enabled", false));
             b.putInt(s.key + "_level", prefs.getInt(s.key + "_level", 1));
+            b.putBoolean(s.key + "_adaptive", prefs.getBoolean(s.key + "_adaptive", false));
+            b.putInt(s.key + "_a1", prefs.getInt(s.key + "_a1", DEFAULT_STAGE_MIN));
+            b.putInt(s.key + "_a2", prefs.getInt(s.key + "_a2", DEFAULT_STAGE_MIN));
             b.putInt(s.key + "_occupied", s.lastPresent == null ? -1 : (s.lastPresent ? 1 : 0));
             b.putInt(s.key + "_heat", s.lastHeat == null ? -1 : s.lastHeat);
             b.putInt(s.key + "_belt", s.lastBelt == null ? -1 : s.lastBelt);
@@ -166,15 +181,18 @@ final class SeatHeatAutomation {
     private final class Seat {
         final String key;
         final int area, beltProp, occProp;
+        final boolean useDoor;
         final SeatHeatRule rule = new SeatHeatRule();
+        final DoorPresence doorPresence = new DoorPresence();
         Integer lastBelt, lastOcc, lastDoor, lastHeat;
         Boolean lastPresent;
 
-        Seat(String key, int area, int beltProp, int occProp) {
+        Seat(String key, int area, int beltProp, int occProp, boolean useDoor) {
             this.key = key;
             this.area = area;
             this.beltProp = beltProp;
             this.occProp = occProp;
+            this.useDoor = useDoor;
         }
 
         /** Logs a change of one signal and returns the value to remember. */
@@ -184,6 +202,16 @@ final class SeatHeatAutomation {
                 return now;
             }
             return last;
+        }
+
+        /** The plan for a new sit, from the settings. */
+        private SeatHeatRule.Plan plan() {
+            if (prefs.getBoolean(key + "_adaptive", false)) {
+                long d1 = prefs.getInt(key + "_a1", DEFAULT_STAGE_MIN) * 60_000L;
+                long d2 = prefs.getInt(key + "_a2", DEFAULT_STAGE_MIN) * 60_000L;
+                return SeatHeatRule.Plan.adaptive(new int[] {3, 2, 1}, new long[] {d1, d2});
+            }
+            return SeatHeatRule.Plan.constant(prefs.getInt(key + "_level", 1));
         }
 
         /** Reads the seat and, when the car is on, lets the rule decide. True if anything was readable. */
@@ -198,18 +226,21 @@ final class SeatHeatAutomation {
             lastHeat = note("heat", lastHeat, heat);
 
             Boolean present = SeatPresence.of(belt, occ);
+            if (useDoor) {
+                Boolean byDoor = doorPresence.update(door);
+                if ((present == null || !present) && byDoor != null) present = byDoor;
+            }
             if (present != null && !present.equals(lastPresent)) {
                 EventLog.i("seat: " + key + " present " + lastPresent + " -> " + present);
                 lastPresent = present;
             }
             if (carOn) {
                 boolean enabled = prefs.getBoolean(key + "_enabled", false);
-                int level = prefs.getInt(key + "_level", 1);
-                Integer w = rule.step(present, heat, enabled, level, now);
+                Integer w = rule.step(present, heat, enabled, plan(), now);
                 if (w != null) {
                     boolean ok = link.writeInt(PROP_SEAT_HEAT, area, w);
                     EventLog.i("seat: " + key + " WRITE heat " + w + " ok=" + ok
-                            + (w == 0 ? " (left the seat)" : " (someone sat down)"));
+                            + (w == 0 ? " (left the seat)" : " (plan)"));
                 }
             }
             return belt != null || occ != null || heat != null || door != null;

@@ -21,3 +21,4 @@ include ":drivemem"
 include ":owwprobe"
 include ':assistcore'
 include ":assistapp"
+include ':modehelper'

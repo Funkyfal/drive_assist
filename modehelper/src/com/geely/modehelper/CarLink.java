@@ -8,7 +8,7 @@ import android.content.ServiceConnection;
 import android.os.IBinder;
 import android.util.Log;
 
-/** A small connection to the car's property service: connect, read an int, write an int. */
+/** A small connection to the car's property service: connect, read a number, write an int. */
 final class CarLink {
     static final String TAG = CarMode.TAG;
 
@@ -38,7 +38,7 @@ final class CarLink {
         }
     }
 
-    /** The value, or null when it cannot be read. */
+    /** The value, or null when it cannot be read as an int. */
     Integer readInt(int prop, int area) {
         CarPropertyManager m = cpm;
         if (m == null) return null;
@@ -47,6 +47,25 @@ final class CarLink {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** The value, or null when it cannot be read as a float. */
+    Float readFloat(int prop, int area) {
+        CarPropertyManager m = cpm;
+        if (m == null) return null;
+        try {
+            return m.getFloatProperty(prop, area);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** A number stored as a float or as an int, whichever answers. */
+    Float readNumber(int prop, int area) {
+        Float f = readFloat(prop, area);
+        if (f != null) return f;
+        Integer i = readInt(prop, area);
+        return i == null ? null : Float.valueOf(i);
     }
 
     boolean writeInt(int prop, int area, int value) {

@@ -5,6 +5,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 
 public class SeatHeatRuleTest {
@@ -20,6 +23,12 @@ public class SeatHeatRuleTest {
         }
         return first;
     }
+
+    private static SeatHeatRule.Plan strongMediumWeak() {
+        return SeatHeatRule.Plan.adaptive(new int[] {3, 2, 1}, new long[] {120_000, 120_000});
+    }
+
+    // ---------------------------------------------------------------- constant level
 
     @Test public void appliesAfterTheSitDebounce() {
         SeatHeatRule r = new SeatHeatRule();
@@ -116,6 +125,8 @@ public class SeatHeatRuleTest {
         assertEquals(Integer.valueOf(2), run(r, 1, true, 0, true, 2));
     }
 
+    // ---------------------------------------------------------------- switching off on leaving
+
     @Test public void leavingSwitchesOffWhatWeSwitchedOn() {
         SeatHeatRule r = new SeatHeatRule();
         run(r, 3, true, 0, true, 2);
@@ -175,5 +186,80 @@ public class SeatHeatRuleTest {
         assertEquals(Integer.valueOf(0), run(r, 1, false, 2, true, 2));   // first off write
         assertNull(run(r, 4, true, 2, true, 2));                          // back before a retry
         assertTrue(r.isSitting());
+    }
+
+    // ---------------------------------------------------------------- adaptive plan
+
+    @Test public void adaptiveStepsDownThenSwitchesOffOnLeaving() {
+        SeatHeatRule r = new SeatHeatRule();
+        SeatHeatRule.Plan plan = strongMediumWeak();
+        int cur = 0;
+        List<Integer> writes = new ArrayList<>();
+        for (int sec = 0; sec < 600; sec++) {
+            boolean present = sec < 400;
+            Integer w = r.step(present, cur, true, plan, sec * 1000L);
+            if (w != null) {
+                writes.add(w);
+                cur = w;
+            }
+        }
+        assertEquals(Arrays.asList(3, 2, 1, 0), writes);
+    }
+
+    @Test public void adaptiveStopsWhenTheLevelIsChangedByHand() {
+        SeatHeatRule r = new SeatHeatRule();
+        SeatHeatRule.Plan plan = strongMediumWeak();
+        int cur = 0;
+        List<Integer> writes = new ArrayList<>();
+        for (int sec = 0; sec < 500; sec++) {
+            if (sec == 30) cur = 1;                       // the driver picks weak by hand
+            Integer w = r.step(true, cur, true, plan, sec * 1000L);
+            if (w != null) {
+                writes.add(w);
+                cur = w;
+            }
+        }
+        assertEquals(Arrays.asList(3), writes);
+    }
+
+    @Test public void adaptiveStopsWhenSwitchedOffByHand() {
+        SeatHeatRule r = new SeatHeatRule();
+        SeatHeatRule.Plan plan = strongMediumWeak();
+        int cur = 0;
+        List<Integer> writes = new ArrayList<>();
+        for (int sec = 0; sec < 500; sec++) {
+            if (sec == 30) cur = 0;                       // switched off by hand or by the car
+            Integer w = r.step(true, cur, true, plan, sec * 1000L);
+            if (w != null) {
+                writes.add(w);
+                cur = w;
+            }
+        }
+        assertEquals(Arrays.asList(3), writes);
+    }
+
+    @Test public void aStageThatNeverLandsStopsRetryingButStillSwitchesOff() {
+        SeatHeatRule r = new SeatHeatRule();
+        SeatHeatRule.Plan plan = strongMediumWeak();
+        int cur = 0;
+        List<Integer> writes = new ArrayList<>();
+        for (int sec = 0; sec < 600; sec++) {
+            boolean present = sec < 400;
+            Integer w = r.step(present, cur, true, plan, sec * 1000L);
+            if (w != null) {
+                writes.add(w);
+                if (w == 3 || w == 0) cur = w;            // the car ignores levels 2 and 1
+            }
+        }
+        assertEquals(Arrays.asList(3, 2, 2, 2, 0), writes);
+    }
+
+    @Test public void plansAreValidated() {
+        assertNull(SeatHeatRule.Plan.constant(0));
+        assertNull(SeatHeatRule.Plan.constant(4));
+        assertNull(SeatHeatRule.Plan.adaptive(new int[] {3, 2, 1}, new long[] {120_000}));
+        assertNull(SeatHeatRule.Plan.adaptive(new int[] {3, 5}, new long[] {120_000}));
+        assertNull(SeatHeatRule.Plan.adaptive(new int[] {3, 2}, new long[] {10}));
+        assertNull(SeatHeatRule.Plan.adaptive(new int[0], new long[0]));
     }
 }

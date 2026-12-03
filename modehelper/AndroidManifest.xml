@@ -24,6 +24,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Small untouchable windows on top of the stock interface (OverlayService). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW" />
     <!-- WifiGuardReceiver holds a partial wakelock while on the trusted network. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Silent install/uninstall (Installer). signature|privileged: granted by the platform key. -->
@@ -40,7 +43,11 @@
     <application android:name=".HelperApp" android:label="ModeHelper" android:allowBackup="false">
         <service android:name=".ModeHelperService" android:exported="false" />
 
-        <!-- The app's door into the helper (settings and live readings). -->
+        <!-- Draws the overlay in its own process, so a failure there cannot take down the helper. -->
+        <service android:name=".OverlayService" android:exported="false"
+            android:process=":overlay" />
+
+        <!-- The apps' door into the helper (settings, live readings, overlay settings). -->
         <provider android:name=".SettingsProvider"
             android:authorities="com.geely.modehelper.settings"
             android:exported="true"

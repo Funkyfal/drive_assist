@@ -21,7 +21,8 @@ import java.util.concurrent.Executors;
 
 /**
  * Seat heating settings: one card per front seat with an on/off switch for
- * "heat when someone sits down" and the level to use. Everything is stored and
+ * "heat when someone sits down", an adaptive mode (strong, medium, weak) and the
+ * constant level used when the adaptive mode is off. Everything is stored and
  * carried out by the helper (com.geely.modehelper); this screen only shows its
  * state and sends changes.
  */
@@ -50,20 +51,21 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.setPadding(dp(40), dp(32), dp(40), dp(24));
+        root.setPadding(dp(40), dp(28), dp(40), dp(20));
 
-        root.addView(text("Подогрев сидений", 42, TEXT, true));
-        root.addView(text("Включается, когда на сиденье сели и подогрев был выключен.", 24, MUTED, false));
+        root.addView(text("Подогрев сидений", 40, TEXT, true));
+        root.addView(text("Включается, когда на сиденье сели и подогрев был выключен; "
+                + "выключается, когда встали.", 22, MUTED, false));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        driver = new SeatCard("drv", "Водитель");
-        passenger = new SeatCard("psg", "Пассажир");
+        driver = new SeatCard("drv", "Водитель", "Присутствие определяется по ремню");
+        passenger = new SeatCard("psg", "Пассажир", "Присутствие определяется по двери (экспериментально)");
         row.addView(driver.root, cardParams(0, dp(12)));
         row.addView(passenger.root, cardParams(dp(12), 0));
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        rp.topMargin = dp(24);
+        rp.topMargin = dp(20);
         root.addView(row, rp);
 
         link = text("", 22, MUTED, false);
@@ -99,11 +101,12 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void send(String seat, Boolean enabled, Integer level) {
+    private void send(String seat, Boolean enabled, Integer level, Boolean adaptive) {
         io.execute(() -> {
             Bundle extras = new Bundle();
             if (enabled != null) extras.putBoolean("enabled", enabled);
             if (level != null) extras.putInt("level", level);
+            if (adaptive != null) extras.putBoolean("adaptive", adaptive);
             Bundle r = null;
             try {
                 r = getContentResolver().call(HELPER, "seat_set", seat, extras);
@@ -133,65 +136,82 @@ public class MainActivity extends Activity {
     private final class SeatCard {
         final String key;
         final LinearLayout root;
-        final Switch sw;
+        final Switch enableSwitch, adaptiveSwitch;
+        final TextView adaptiveNote;
         final Button[] levels = new Button[3];
         final TextView status;
 
-        SeatCard(String key, String title) {
+        SeatCard(String key, String title, String hint) {
             this.key = key;
             root = new LinearLayout(MainActivity.this);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setBackground(rounded(CARD, 20));
-            root.setPadding(dp(28), dp(24), dp(28), dp(24));
+            root.setPadding(dp(28), dp(20), dp(28), dp(20));
 
-            root.addView(text(title, 36, TEXT, true));
+            root.addView(text(title, 34, TEXT, true));
+            root.addView(text(hint, 20, MUTED, false));
 
-            sw = new Switch(MainActivity.this);
-            sw.setText("Включать при посадке");
-            sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-            sw.setTextColor(TEXT);
-            sw.setPadding(0, dp(20), 0, dp(20));
-            sw.setOnCheckedChangeListener((v, checked) -> {
-                if (!updating) send(key, checked, null);
+            enableSwitch = new Switch(MainActivity.this);
+            enableSwitch.setText("Включать при посадке");
+            enableSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+            enableSwitch.setTextColor(TEXT);
+            enableSwitch.setPadding(0, dp(14), 0, dp(10));
+            enableSwitch.setOnCheckedChangeListener((v, checked) -> {
+                if (!updating) send(key, checked, null, null);
             });
-            root.addView(sw);
+            root.addView(enableSwitch);
 
-            root.addView(text("Уровень подогрева", 24, MUTED, false));
+            adaptiveSwitch = new Switch(MainActivity.this);
+            adaptiveSwitch.setText("Адаптивный режим");
+            adaptiveSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+            adaptiveSwitch.setTextColor(TEXT);
+            adaptiveSwitch.setPadding(0, dp(6), 0, dp(4));
+            adaptiveSwitch.setOnCheckedChangeListener((v, checked) -> {
+                if (!updating) send(key, null, null, checked);
+            });
+            root.addView(adaptiveSwitch);
+            adaptiveNote = text("", 20, MUTED, false);
+            root.addView(adaptiveNote);
+
+            root.addView(text("Постоянный уровень", 22, MUTED, false));
             LinearLayout buttons = new LinearLayout(MainActivity.this);
             buttons.setOrientation(LinearLayout.HORIZONTAL);
             for (int i = 0; i < 3; i++) {
                 final int level = i + 1;
                 Button btn = new Button(MainActivity.this);
                 btn.setText(LEVELS[i]);
-                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
                 btn.setAllCaps(false);
                 btn.setTextColor(TEXT);
-                btn.setOnClickListener((View v) -> send(key, null, level));
+                btn.setOnClickListener((View v) -> send(key, null, level, null));
                 levels[i] = btn;
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        0, dp(96), 1f);
-                lp.setMargins(dp(4), dp(12), dp(4), dp(12));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(84), 1f);
+                lp.setMargins(dp(4), dp(8), dp(4), dp(8));
                 buttons.addView(btn, lp);
             }
             root.addView(buttons);
 
-            status = text("", 24, MUTED, false);
+            status = text("", 22, MUTED, false);
             root.addView(status);
         }
 
         void bind(Bundle b) {
             boolean enabled = b.getBoolean(key + "_enabled");
+            boolean adaptive = b.getBoolean(key + "_adaptive");
             int level = b.getInt(key + "_level", 1);
-            sw.setChecked(enabled);
+            int a1 = b.getInt(key + "_a1", 2), a2 = b.getInt(key + "_a2", 2);
+            enableSwitch.setChecked(enabled);
+            adaptiveSwitch.setChecked(adaptive);
+            adaptiveNote.setText("Сильный " + a1 + " мин, средний " + a2 + " мин, дальше слабый до выхода");
             for (int i = 0; i < 3; i++) {
                 boolean selected = (i + 1) == level;
                 levels[i].setBackground(rounded(selected ? ACCENT : BUTTON, 14));
                 levels[i].setTextColor(selected ? Color.BLACK : TEXT);
-                levels[i].setAlpha(enabled ? 1f : 0.55f);
+                levels[i].setAlpha(enabled && !adaptive ? 1f : 0.45f);
             }
-            int occupied = b.getInt(key + "_occupied", -1);
+            int present = b.getInt(key + "_occupied", -1);
             int heat = b.getInt(key + "_heat", -1);
-            status.setText("Сейчас: " + (occupied == 1 ? "занято" : occupied == 0 ? "свободно" : "нет данных")
+            status.setText("Сейчас: " + (present == 1 ? "на месте" : present == 0 ? "никого" : "нет данных")
                     + ", подогрев: " + (heat == 0 ? "выкл" : heat >= 1 && heat <= 3 ? LEVELS[heat - 1].toLowerCase() : "?"));
         }
     }
