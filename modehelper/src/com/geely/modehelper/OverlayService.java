@@ -26,16 +26,16 @@ import com.geely.assist.core.StatusFormat;
 /**
  * Draws small, untouchable windows on top of the stock interface: the outside
  * temperature (top left), the battery with its percentage (top right, left of
- * the stock icons) and the cabin temperature numbers (bottom). It runs in its
- * own process (":overlay"), so a failure here cannot take down the helper, and
- * gets its data from the helper's SettingsProvider ("status"). Everything is
- * hidden in reverse, so the camera picture stays clean.
+ * the stock icons) and the cabin temperature number that replaces the stock
+ * coloured sticks (bottom). It runs in its own process (":overlay"), so a
+ * failure here cannot take down the helper, and gets its data from the
+ * helper's SettingsProvider ("status"). Everything is hidden in reverse, so the
+ * camera picture stays clean. Touches pass through every window.
  */
 public class OverlayService extends Service {
     private static final String TAG = CarMode.TAG;
     private static final Uri HELPER = Uri.parse("content://com.geely.modehelper.settings");
-    private static final long POLL_MS = 2_000L;
-    private static final int GEAR_REVERSE = 2;
+    private static final long POLL_MS = 1_000L;
     /** Window types tried in turn until the system accepts one. */
     @SuppressWarnings("deprecation")
     private static final int[] TYPES = {
@@ -50,8 +50,8 @@ public class OverlayService extends Service {
     private Handler bg;
     private volatile boolean running;
 
-    private Piece outside, battery, left, right;
-    private TextView outsideText, percentText, leftText, rightText;
+    private Piece outside, battery, cabin;
+    private TextView outsideText, percentText, cabinText;
     private BatteryIconView batteryIcon;
 
     @Override public int onStartCommand(Intent i, int flags, int startId) {
@@ -77,8 +77,7 @@ public class OverlayService extends Service {
         ui.post(() -> {
             if (outside != null) outside.remove();
             if (battery != null) battery.remove();
-            if (left != null) left.remove();
-            if (right != null) right.remove();
+            if (cabin != null) cabin.remove();
         });
         super.onDestroy();
     }
@@ -99,6 +98,7 @@ public class OverlayService extends Service {
 
     // ---------------------------------------------------------------- views
 
+    /** White text with a soft shadow, for the top elements that sit on the wallpaper. */
     private TextView label() {
         TextView t = new TextView(this);
         t.setTextColor(0xFFFFFFFF);
@@ -124,12 +124,12 @@ public class OverlayService extends Service {
         box.addView(batteryIcon, ip);
         battery = new Piece("battery", box);
 
-        leftText = label();
-        leftText.setGravity(Gravity.CENTER);
-        left = new Piece("hvac-left", leftText);
-        rightText = label();
-        rightText.setGravity(Gravity.CENTER);
-        right = new Piece("hvac-right", rightText);
+        // plain dark text on the bar's own colour, no shadow: it replaces the sticks
+        cabinText = new TextView(this);
+        cabinText.setSingleLine(true);
+        cabinText.setIncludeFontPadding(false);
+        cabinText.setGravity(Gravity.CENTER);
+        cabin = new Piece("cabin", cabinText);
     }
 
     // ---------------------------------------------------------------- polling
@@ -156,17 +156,15 @@ public class OverlayService extends Service {
 
     private void apply(Bundle b) {
         if (!running) return;
-        boolean reverse = b != null && b.getInt("gear", -1) == GEAR_REVERSE;
-        if (b == null || reverse) {
+        int gear = b == null ? -1 : b.getInt("gear", -1);
+        if (b == null || gear == StatusFormat.GEAR_REVERSE) {
             outside.apply(false, 0, 0, 0, 0, 0);
             battery.apply(false, 0, 0, 0, 0, 0);
-            left.apply(false, 0, 0, 0, 0, 0);
-            right.apply(false, 0, 0, 0, 0, 0);
+            cabin.apply(false, 0, 0, 0, 0, 0);
             return;
         }
-        boolean top = cfg(b, "top_on") == 1;
-        boolean hvac = cfg(b, "hvac_on") == 1;
         final int wrap = ViewGroup.LayoutParams.WRAP_CONTENT;
+        boolean top = cfg(b, "top_on") == 1;
 
         // outside temperature, top left
         outsideText.setTextSize(TypedValue.COMPLEX_UNIT_PX, cfg(b, "t_sp"));
@@ -181,18 +179,17 @@ public class OverlayService extends Service {
         batteryIcon.setCharge(StatusFormat.fill(soc), StatusFormat.isLow(soc));
         battery.apply(top, Gravity.TOP | Gravity.RIGHT, cfg(b, "b_r"), cfg(b, "b_y"), wrap, wrap);
 
-        // cabin temperature numbers, bottom
-        int boxW = cfg(b, "h_w") > 0 && cfg(b, "h_h") > 0 ? cfg(b, "h_w") : wrap;
-        int boxH = boxW == wrap ? wrap : cfg(b, "h_h");
-        for (TextView t : new TextView[] {leftText, rightText}) {
-            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, cfg(b, "h_sp"));
-            t.setBackgroundColor(cfg(b, "h_bg"));
-        }
-        Float l = boxed(b, "sp_l"), r = boxed(b, "sp_r");
-        leftText.setText(StatusFormat.temperatureText(l, false));
-        rightText.setText(StatusFormat.temperatureText(r, false));
-        left.apply(hvac && l != null, Gravity.TOP | Gravity.LEFT, cfg(b, "hl_x"), cfg(b, "hl_y"), boxW, boxH);
-        right.apply(hvac && r != null, Gravity.TOP | Gravity.LEFT, cfg(b, "hr_x"), cfg(b, "hr_y"), boxW, boxH);
+        // cabin temperature number, bottom, over the stock sticks
+        Float setpoint = boxed(b, "sp_l");
+        boolean showCabin = cfg(b, "hvac_on") == 1 && StatusFormat.cabinNumberVisible(
+                cfg(b, "gate_fan") == 1, b.getInt("fan", -1), setpoint, gear);
+        cabinText.setTextSize(TypedValue.COMPLEX_UNIT_PX, cfg(b, "h_sp"));
+        cabinText.setTextColor(cfg(b, "h_fg"));
+        cabinText.setBackgroundColor(cfg(b, "h_bg"));
+        cabinText.setText(StatusFormat.temperatureText(setpoint, true));
+        boolean fixed = cfg(b, "h_w") > 0 && cfg(b, "h_h") > 0;
+        cabin.apply(showCabin, Gravity.TOP | Gravity.LEFT, cfg(b, "h_x"), cfg(b, "h_y"),
+                fixed ? cfg(b, "h_w") : wrap, fixed ? cfg(b, "h_h") : wrap);
     }
 
     // ---------------------------------------------------------------- one window

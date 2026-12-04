@@ -55,4 +55,25 @@ public class StatusFormatTest {
         assertEquals(0.0f, StatusFormat.fill(null), 1e-6);
         assertEquals(0.0f, StatusFormat.fill(Float.NaN), 1e-6);
     }
+
+    @Test public void theCabinNumberShowsWhileTheFanRuns() {
+        assertTrue(StatusFormat.cabinNumberVisible(true, 2, 28f, 4));
+        assertTrue(StatusFormat.cabinNumberVisible(true, 1, 17f, 8));
+    }
+
+    @Test public void theWordOffStaysWhenTheFanIsOff() {
+        assertFalse(StatusFormat.cabinNumberVisible(true, 0, 28f, 4));
+        assertFalse(StatusFormat.cabinNumberVisible(true, -1, 28f, 4));   // unknown counts as off
+    }
+
+    @Test public void withoutTheGateTheNumberAlwaysShows() {
+        assertTrue(StatusFormat.cabinNumberVisible(false, 0, 28f, 4));
+        assertTrue(StatusFormat.cabinNumberVisible(false, -1, 28f, 4));
+    }
+
+    @Test public void noNumberWithoutASetpointOrInReverse() {
+        assertFalse(StatusFormat.cabinNumberVisible(false, 3, null, 4));
+        assertFalse(StatusFormat.cabinNumberVisible(false, 3, Float.NaN, 4));
+        assertFalse(StatusFormat.cabinNumberVisible(false, 3, 22f, StatusFormat.GEAR_REVERSE));
+    }
 }

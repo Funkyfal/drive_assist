@@ -8,6 +8,8 @@ import java.util.Locale;
 public final class StatusFormat {
     /** Below this rounded percentage the battery is drawn red. */
     public static final int LOW_SOC_PERCENT = 20;
+    /** CURRENT_GEAR value for reverse. */
+    public static final int GEAR_REVERSE = 2;
 
     private StatusFormat() { }
 
@@ -49,5 +51,20 @@ public final class StatusFormat {
     public static float fill(Float soc) {
         int p = roundedPercent(soc);
         return p < 0 ? 0f : p / 100f;
+    }
+
+    /**
+     * Whether the cabin temperature number is drawn over the stock sticks.
+     * The stock bar shows the word OFF instead of the sticks while the climate
+     * is off (fan speed 0), and that word must stay visible. Never in reverse.
+     *
+     * @param gateFan  true: draw only while the fan runs (fan above 0); false: always draw
+     * @param fan      fan speed, -1 when unreadable (counts as off when gating)
+     * @param setpoint the setpoint in degrees C, null when unreadable
+     */
+    public static boolean cabinNumberVisible(boolean gateFan, int fan, Float setpoint, int gear) {
+        if (setpoint == null || setpoint.isNaN() || setpoint.isInfinite()) return false;
+        if (gear == GEAR_REVERSE) return false;
+        return !gateFan || fan > 0;
     }
 }
