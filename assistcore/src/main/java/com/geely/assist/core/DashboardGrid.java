@@ -246,6 +246,33 @@ public final class DashboardGrid {
         return next;
     }
 
+    /** True when resizing widget `id` in place to (newSpanX, newSpanY) fits within 10x5 without overlap. */
+    public static boolean canResizeAt(List<Spec> current, String id, int newSpanX, int newSpanY) {
+        if (current == null || id == null || newSpanX < 1 || newSpanY < 1) return false;
+        List<Placed> placed = place(current);
+        Placed target = null;
+        boolean[][] used = new boolean[ROWS][COLS];
+        for (Placed p : placed) {
+            if (p.id.equals(id)) target = p;
+            else mark(used, p);
+        }
+        if (target == null) return false;
+        if (target.col + newSpanX > COLS || target.row + newSpanY > ROWS) return false;
+        return fits(used, target.col, target.row, newSpanX, newSpanY);
+    }
+
+    /** Resizes widget `id` in place to (newSpanX, newSpanY) if it fits without overlap. */
+    public static List<Spec> resizeAt(List<Spec> current, String id, int newSpanX, int newSpanY) {
+        if (!canResizeAt(current, id, newSpanX, newSpanY)) return current;
+        List<Placed> placed = place(current);
+        List<Spec> next = new ArrayList<>(placed.size());
+        for (Placed p : placed) {
+            if (p.id.equals(id)) next.add(new Spec(id, p.col, p.row, newSpanX, newSpanY));
+            else next.add(new Spec(p.id, p.col, p.row, p.spanX, p.spanY));
+        }
+        return next;
+    }
+
     private static List<Spec> materialize(List<Spec> raw) {
         List<Placed> placed = place(raw);
         List<Spec> out = new ArrayList<>(placed.size());

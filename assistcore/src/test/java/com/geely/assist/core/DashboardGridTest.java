@@ -95,4 +95,23 @@ public class DashboardGridTest {
         assertEquals(5, a.col);
         assertEquals(3, a.row);
     }
+
+    @Test public void canResizeAtAndResizeAt() {
+        List<Spec> specs = Arrays.asList(
+                new Spec("a", 0, 0, 2, 2),
+                new Spec("b", 3, 0, 2, 2)
+        );
+        // Fits horizontally up to col 3 (spanX=3) and vertically up to row 5
+        assertTrue(DashboardGrid.canResizeAt(specs, "a", 3, 3));
+        // Overlaps "b" at col 3
+        assertTrue(!DashboardGrid.canResizeAt(specs, "a", 4, 2));
+        // Exceeds grid bounds
+        assertTrue(!DashboardGrid.canResizeAt(specs, "b", 8, 2));
+
+        List<Spec> resized = DashboardGrid.resizeAt(specs, "a", 3, 3);
+        List<Placed> placed = DashboardGrid.place(resized);
+        Placed a = placed.get(0).id.equals("a") ? placed.get(0) : placed.get(1);
+        assertEquals(3, a.spanX);
+        assertEquals(3, a.spanY);
+    }
 }
