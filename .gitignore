@@ -100,3 +100,5 @@ __pycache__/
 # Diagnostic capture artifacts and logs
 window-*/
 *.log
+
+assistapp/*.apk
