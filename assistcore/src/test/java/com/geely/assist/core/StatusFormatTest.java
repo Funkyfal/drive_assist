@@ -76,4 +76,13 @@ public class StatusFormatTest {
         assertFalse(StatusFormat.cabinNumberVisible(false, 3, Float.NaN, 4));
         assertFalse(StatusFormat.cabinNumberVisible(false, 3, 22f, StatusFormat.GEAR_REVERSE));
     }
+
+    @Test public void carPlayAndThemeHelpers() {
+        assertTrue(StatusFormat.isCarPlayPackage("com.njda.adapter"));
+        assertTrue(StatusFormat.isCarPlayPackage("com.njda.carplay"));
+        assertFalse(StatusFormat.isCarPlayPackage("com.flyme.auto.launcher"));
+        assertFalse(StatusFormat.isCarPlayPackage(null));
+        assertEquals(0xFF111111, StatusFormat.themeColor(true, 0xFFEEEEEE, 0xFF111111));
+        assertEquals(0xFFEEEEEE, StatusFormat.themeColor(false, 0xFFEEEEEE, 0xFF111111));
+    }
 }

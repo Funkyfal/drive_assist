@@ -1,12 +1,15 @@
 package com.geely.modehelper;
 
 import android.car.Car;
+import android.car.hardware.CarPropertyConfig;
 import android.car.hardware.property.CarPropertyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ServiceConnection;
 import android.os.IBinder;
 import android.util.Log;
+
+import java.util.List;
 
 /** A small connection to the car's property service: connect, read a number, write an int. */
 final class CarLink {
@@ -73,11 +76,51 @@ final class CarLink {
         if (m == null) return false;
         try {
             m.setIntProperty(prop, area, value);
+            Log.i(TAG, "carlink: writeInt " + prop + "@" + area + " = " + value);
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "carlink: write " + prop + "@" + area + ": " + t);
             return false;
         }
+    }
+
+    Boolean readBool(int prop, int area) {
+        CarPropertyManager m = cpm;
+        if (m == null) return null;
+        try {
+            return m.getBooleanProperty(prop, area);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    boolean writeBool(int prop, int area, boolean value) {
+        CarPropertyManager m = cpm;
+        if (m == null) return false;
+        try {
+            m.setBooleanProperty(prop, area, value);
+            Log.i(TAG, "carlink: writeBool " + prop + "@" + area + " = " + value);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "carlink: writeBool " + prop + "@" + area + ": " + t);
+            return false;
+        }
+    }
+
+    @SuppressWarnings("rawtypes")
+    int[] areasFor(int prop) {
+        CarPropertyManager m = cpm;
+        if (m == null) return null;
+        try {
+            List<CarPropertyConfig> all = m.getPropertyList();
+            if (all == null) return null;
+            for (CarPropertyConfig cfg : all) {
+                if (cfg != null && cfg.getPropertyId() == prop) return cfg.getAreaIds();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "carlink: areasFor " + prop + ": " + t);
+        }
+        return null;
     }
 
     synchronized void close() {

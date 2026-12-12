@@ -28,3 +28,7 @@ android {
         abortOnError false
     }
 }
+
+dependencies {
+    implementation project(':assistcore')
+}

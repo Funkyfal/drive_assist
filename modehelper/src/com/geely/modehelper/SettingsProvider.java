@@ -14,8 +14,16 @@ import android.util.Log;
  *   seat_set    arg=drv|psg, extras enabled(boolean), level(int 1..3), adaptive(boolean),
  *               a1(int 1..30), a2(int 1..30) minutes of the first two adaptive stages
  *   seat_apply  arg=drv|psg, extra level(int 0..3)     write a level right now (a test)
- *   status                                  outside temperature, battery, gear, cabin setpoints, overlay settings
+ *   status                                  outside temperature, battery, gear, cabin setpoints, overlay settings, Wi-Fi & theme
  *   overlay_set arg="key=value:key=value" or "reset"    see OverlayConfig
+ *   wifi_list                               Wi-Fi status and visible/saved networks
+ *   wifi_toggle arg="on|off" or extra enabled(boolean)
+ *   wifi_scan                               triggers Wi-Fi scan and returns wifi_list
+ *   wifi_connect arg=ssid, extras password, net_id, caps
+ *   wifi_forget  arg=ssid, extra net_id
+ *   hvac_toggle arg=power|ac|defrost (or power:1), extra on(boolean)
+ *   wheel_heat  arg=0|1|2, extra level(int)
+ *   carplay_wireless arg=on|off, extra enabled(boolean)
  * From adb the extras may not arrive, so short forms in arg work too:
  *   seat_set    --arg drv:off | drv:on | psg:on:2 | drv:adaptive:a1=1:a2=1 | drv:const
  *   seat_apply  --arg psg:1
@@ -49,6 +57,71 @@ public class SettingsProvider extends ContentProvider {
                 Log.i(CarMode.TAG, "overlay: " + result);
                 Bundle b = status(ctx);
                 b.putString("overlay_result", result);
+                return b;
+            }
+            if ("wifi_list".equals(method)) {
+                return WifiControl.list(ctx);
+            }
+            if ("wifi_toggle".equals(method)) {
+                boolean enabled = extras != null && extras.containsKey("enabled")
+                        ? extras.getBoolean("enabled")
+                        : "on".equalsIgnoreCase(arg);
+                return WifiControl.setEnabled(ctx, enabled);
+            }
+            if ("wifi_scan".equals(method)) {
+                return WifiControl.scan(ctx);
+            }
+            if ("wifi_connect".equals(method)) {
+                String ssid = extras != null && extras.containsKey("ssid") ? extras.getString("ssid") : arg;
+                String pw = extras != null ? extras.getString("password") : null;
+                int netId = extras != null ? extras.getInt("net_id", -1) : -1;
+                String caps = extras != null ? extras.getString("caps") : "";
+                return WifiControl.connect(ctx, ssid, pw, netId, caps);
+            }
+            if ("wifi_forget".equals(method)) {
+                int netId = extras != null ? extras.getInt("net_id", -1) : -1;
+                return WifiControl.forget(ctx, netId, arg);
+            }
+            if ("hvac_toggle".equals(method)) {
+                String which = arg;
+                boolean on = extras != null && extras.getBoolean("on", false);
+                if (arg != null && arg.contains(":")) {
+                    String[] t = arg.split(":", 2);
+                    which = t[0];
+                    on = "1".equals(t[1]) || "on".equalsIgnoreCase(t[1]) || "true".equalsIgnoreCase(t[1]);
+                }
+                boolean ok = CarStatus.get(ctx).writeHvacFlag(which, on);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("wheel_heat".equals(method)) {
+                Integer n = arg != null ? number(arg.trim()) : null;
+                int level = extras != null && extras.containsKey("level")
+                        ? extras.getInt("level")
+                        : (n != null ? n : 0);
+                boolean ok = CarStatus.get(ctx).writeWheelHeat(level);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("carplay_wireless".equals(method)) {
+                String res;
+                String low = arg == null ? "" : arg.toLowerCase(java.util.Locale.ENGLISH);
+                if ("connect".equals(low) || low.startsWith("connect:")) {
+                    String mac = arg.contains(":") ? arg.substring(arg.indexOf(':') + 1) : null;
+                    res = WirelessCarplay.connectNow(ctx, mac);
+                } else if ("target".equals(low) || low.startsWith("target:")) {
+                    String mac = arg.contains(":") ? arg.substring(arg.indexOf(':') + 1) : "";
+                    res = WirelessCarplay.setTargetMac(ctx, mac);
+                } else {
+                    boolean enable = extras != null && extras.containsKey("enabled")
+                            ? extras.getBoolean("enabled")
+                            : "on".equalsIgnoreCase(arg) || "1".equals(arg) || "true".equalsIgnoreCase(arg);
+                    res = WirelessCarplay.setEnabled(ctx, enable);
+                }
+                Bundle b = status(ctx);
+                b.putString("cp_wireless_result", res);
                 return b;
             }
             SeatHeatAutomation a = SeatHeatAutomation.start(ctx);

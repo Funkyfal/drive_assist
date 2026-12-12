@@ -10,8 +10,21 @@ public final class StatusFormat {
     public static final int LOW_SOC_PERCENT = 20;
     /** CURRENT_GEAR value for reverse. */
     public static final int GEAR_REVERSE = 2;
+    /** Package names used by Apple CarPlay / smartphone projection on the head unit. */
+    public static final String CARPLAY_PACKAGE = "com.njda.adapter";
+    public static final String CARPLAY_ALT_PACKAGE = "com.njda.carplay";
 
     private StatusFormat() { }
+
+    /** True when the foreground package is Apple CarPlay. */
+    public static boolean isCarPlayPackage(String pkg) {
+        return CARPLAY_PACKAGE.equals(pkg) || CARPLAY_ALT_PACKAGE.equals(pkg);
+    }
+
+    /** Picks dark or light colour based on active theme. */
+    public static int themeColor(boolean dark, int lightColor, int darkColor) {
+        return dark ? darkColor : lightColor;
+    }
 
     /** Outside temperature in degrees C from the car's raw value, (raw - 80) / 2; null if unreadable or absurd. */
     public static Float outsideCelsius(Integer raw) {

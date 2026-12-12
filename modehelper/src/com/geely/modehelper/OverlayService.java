@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.net.Uri;
 import android.os.Bundle;
@@ -12,12 +13,14 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -43,6 +46,12 @@ public class OverlayService extends Service {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.TYPE_SYSTEM_ERROR,
             WindowManager.LayoutParams.TYPE_SYSTEM_ALERT};
+    /** Touchable windows try TYPE_SYSTEM_ERROR first so StatusBar never steals clicks. */
+    @SuppressWarnings("deprecation")
+    private static final int[] TOUCHABLE_TYPES = {
+            WindowManager.LayoutParams.TYPE_SYSTEM_ERROR,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.TYPE_SYSTEM_ALERT};
 
     private WindowManager wm;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -50,9 +59,19 @@ public class OverlayService extends Service {
     private Handler bg;
     private volatile boolean running;
 
-    private Piece outside, battery, cabin;
+    private static final int WIFI_PAD_H = 14;
+    private static final int WIFI_PAD_V = 10;
+
+    private Piece outside, battery, wifi, cabin;
     private TextView outsideText, percentText, cabinText;
+    private LinearLayout batteryBox;
     private BatteryIconView batteryIcon;
+    private WifiIconView wifiIcon;
+    private Boolean batteryVertical;
+    private int batteryChildGap = -1;
+    private String lastLayoutSig = "";
+    private volatile boolean useNativeWifi = true;
+    private Bundle lastBundle;
 
     @Override public int onStartCommand(Intent i, int flags, int startId) {
         if (!running) {
@@ -71,12 +90,18 @@ public class OverlayService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
 
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (running && bg != null) bg.post(this::pollOnce);
+    }
+
     @Override public void onDestroy() {
         running = false;
         if (worker != null) worker.quit();
         ui.post(() -> {
             if (outside != null) outside.remove();
             if (battery != null) battery.remove();
+            if (wifi != null) wifi.remove();
             if (cabin != null) cabin.remove();
         });
         super.onDestroy();
@@ -110,31 +135,64 @@ public class OverlayService extends Service {
 
     private void buildViews() {
         outsideText = label();
-        outside = new Piece("outside", outsideText);
+        outside = new Piece("outside", outsideText, false);
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
+        batteryBox = new LinearLayout(this);
+        batteryBox.setGravity(Gravity.CENTER);
         percentText = label();
         batteryIcon = new BatteryIconView(this);
-        box.addView(percentText);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ip.leftMargin = 8;
-        box.addView(batteryIcon, ip);
-        battery = new Piece("battery", box);
+        setBatteryLayout(false, 8);
+        battery = new Piece("battery", batteryBox, false);
 
-        // plain dark text on the bar's own colour, no shadow: it replaces the sticks
+        FrameLayout wifiBox = new FrameLayout(this);
+        wifiBox.setPadding(WIFI_PAD_H, WIFI_PAD_V, WIFI_PAD_H, WIFI_PAD_V);
+        wifiIcon = new WifiIconView(this);
+        FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        wifiBox.addView(wifiIcon, wlp);
+        wifiBox.setOnClickListener(v -> openWifiPanel());
+        wifi = new Piece("wifi", wifiBox, true);
+
+        // plain text on the bar's own colour, no shadow: it replaces the sticks
         cabinText = new TextView(this);
         cabinText.setSingleLine(true);
         cabinText.setIncludeFontPadding(false);
         cabinText.setGravity(Gravity.CENTER);
-        cabin = new Piece("cabin", cabinText);
+        cabin = new Piece("cabin", cabinText, false);
+    }
+
+    private void openWifiPanel() {
+        if (useNativeWifi) {
+            Intent sys = new Intent(Settings.ACTION_WIFI_SETTINGS);
+            sys.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            try {
+                startActivity(sys);
+                return;
+            } catch (RuntimeException e) {
+                Log.w(TAG, "overlay: native wifi settings failed, falling back: " + e);
+            }
+        }
+        Intent i = new Intent();
+        i.setClassName("com.geely.assist.app", "com.geely.assist.app.WifiActivity");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        try {
+            startActivity(i);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "overlay: openWifiPanel: " + e);
+        }
     }
 
     // ---------------------------------------------------------------- polling
 
     private void poll() {
+        if (!running) return;
+        pollOnce();
+        if (running) bg.postDelayed(this::poll, POLL_MS);
+    }
+
+    private void pollOnce() {
         if (!running) return;
         Bundle b = null;
         try {
@@ -144,7 +202,6 @@ public class OverlayService extends Service {
         }
         final Bundle result = b;
         ui.post(() -> apply(result));
-        if (running) bg.postDelayed(this::poll, POLL_MS);
     }
 
     private static int cfg(Bundle b, String key) { return b.getInt("cfg_" + key, 0); }
@@ -154,38 +211,126 @@ public class OverlayService extends Service {
         return Float.isNaN(v) ? null : v;
     }
 
+    private void setBatteryLayout(boolean vertical, int gapPx) {
+        if (batteryVertical != null && batteryVertical == vertical && batteryChildGap == gapPx) return;
+        batteryVertical = vertical;
+        batteryChildGap = gapPx;
+        batteryBox.removeAllViews();
+        batteryBox.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        batteryBox.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams firstLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams secondLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (vertical) {
+            secondLp.topMargin = gapPx;
+            batteryBox.addView(batteryIcon, firstLp);
+            batteryBox.addView(percentText, secondLp);
+        } else {
+            secondLp.leftMargin = gapPx;
+            batteryBox.addView(percentText, firstLp);
+            batteryBox.addView(batteryIcon, secondLp);
+        }
+    }
+
     private void apply(Bundle b) {
         if (!running) return;
+        lastBundle = b;
         int gear = b == null ? -1 : b.getInt("gear", -1);
         if (b == null || gear == StatusFormat.GEAR_REVERSE) {
             outside.apply(false, 0, 0, 0, 0, 0);
             battery.apply(false, 0, 0, 0, 0, 0);
+            wifi.apply(false, 0, 0, 0, 0, 0);
             cabin.apply(false, 0, 0, 0, 0, 0);
             return;
         }
+        useNativeWifi = cfg(b, "w_native") != 0;
         final int wrap = ViewGroup.LayoutParams.WRAP_CONTENT;
         boolean top = cfg(b, "top_on") == 1;
+        int cpMode = cfg(b, "cp_mode");
+        boolean carPlay = cpMode == 2 || (cpMode == 0 && b.getBoolean("carplay"));
+        int darkMode = cfg(b, "dark_mode");
+        boolean serviceDark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = darkMode == 2 || (darkMode == 0 && (b.getBoolean("dark") || serviceDark));
 
-        // outside temperature, top left
-        outsideText.setTextSize(TypedValue.COMPLEX_UNIT_PX, cfg(b, "t_sp"));
-        outsideText.setText(StatusFormat.temperatureText(boxed(b, "outside"), true));
-        outside.apply(top, Gravity.TOP | Gravity.LEFT, cfg(b, "t_x"), cfg(b, "t_y"), wrap, wrap);
+        int tSp = cfg(b, carPlay ? "cp_t_sp" : "t_sp");
+        int bSp = cfg(b, carPlay ? "cp_b_sp" : "b_sp");
+        int bIconH = carPlay
+                ? cfg(b, "cp_b_icon")
+                : (cfg(b, "b_icon") > 0 ? cfg(b, "b_icon") : bSp);
+        int wSp = cfg(b, carPlay ? "cp_w_sp" : "w_sp");
+        int dockW = cfg(b, "cp_dock_w");
+        int cpX = cfg(b, "cp_x");
+        int cpTopY = cfg(b, "cp_top_y");
+        int cpGap = cfg(b, "cp_gap");
+        int cpBGap = cfg(b, "cp_b_gap");
 
-        // battery, top right, to the left of the stock icons
         Float soc = boxed(b, "soc");
-        percentText.setTextSize(TypedValue.COMPLEX_UNIT_PX, cfg(b, "b_sp"));
-        percentText.setText(StatusFormat.percentText(soc));
-        batteryIcon.setIconHeight(cfg(b, "b_sp"));
-        batteryIcon.setCharge(StatusFormat.fill(soc), StatusFormat.isLow(soc));
-        battery.apply(top, Gravity.TOP | Gravity.RIGHT, cfg(b, "b_r"), cfg(b, "b_y"), wrap, wrap);
+        String outStr = StatusFormat.temperatureText(boxed(b, "outside"), true);
+        String pctStr = StatusFormat.percentText(soc);
 
-        // cabin temperature number, bottom, over the stock sticks
+        outsideText.setTextSize(TypedValue.COMPLEX_UNIT_PX, tSp);
+        outsideText.setGravity(carPlay ? Gravity.CENTER : Gravity.LEFT);
+        outsideText.setText(outStr);
+
+        setBatteryLayout(carPlay, carPlay ? cpBGap : 8);
+        percentText.setTextSize(TypedValue.COMPLEX_UNIT_PX, bSp);
+        percentText.setText(pctStr);
+        batteryIcon.setIconHeight(bIconH);
+        batteryIcon.setCharge(StatusFormat.fill(soc), StatusFormat.isLow(soc));
+
+        wifiIcon.setIconHeight(wSp);
+        wifiIcon.setState(b.getBoolean("wifi_enabled"),
+                b.getBoolean("wifi_connected"), b.getInt("wifi_level", 0));
+
+        if (carPlay) {
+            outside.apply(top, Gravity.TOP | Gravity.LEFT, cpX, cpTopY, dockW, wrap);
+            int outH = outsideText.getHeight() > 0 ? outsideText.getHeight() : Math.round(tSp * 1.25f);
+            int battY = cpTopY + outH + cpGap;
+            battery.apply(top, Gravity.TOP | Gravity.LEFT, cpX, battY, dockW, wrap);
+            int battH = batteryBox.getHeight() > 0
+                    ? batteryBox.getHeight()
+                    : bIconH + cpBGap + Math.round(bSp * 1.25f);
+            int wifiY = battY + battH + cpGap - WIFI_PAD_V;
+            boolean showWifi = top && cfg(b, "w_on") == 1;
+            wifi.apply(showWifi, Gravity.TOP | Gravity.LEFT, cpX, wifiY, dockW, wrap);
+        } else {
+            outside.apply(top, Gravity.TOP | Gravity.LEFT,
+                    cfg(b, "t_x"), cfg(b, "t_y"), wrap, wrap);
+
+            int bRight = b.getBoolean("media_pill") && cfg(b, "b_r_media") > 0
+                    ? cfg(b, "b_r_media")
+                    : cfg(b, "b_r");
+            battery.apply(top, Gravity.TOP | Gravity.RIGHT,
+                    bRight, cfg(b, "b_y"), wrap, wrap);
+
+            int wrManual = cfg(b, "w_r");
+            int battW = batteryBox.getWidth();
+            int normalWr = wrManual > 0
+                    ? wrManual
+                    : bRight + (battW > 0 ? battW : 115) + cfg(b, "w_gap");
+            boolean showWifi = top && cfg(b, "w_on") == 1;
+            wifi.apply(showWifi, Gravity.TOP | Gravity.RIGHT,
+                    normalWr, cfg(b, "w_y"), wrap, wrap);
+        }
+
+        // Re-apply once after size/text changes so measured heights/widths settle without overlap.
+        String layoutSig = carPlay + "|" + tSp + "|" + bSp + "|" + bIconH + "|" + wSp
+                + "|" + cpBGap + "|" + cpGap + "|" + outStr + "|" + pctStr;
+        if (top && (!layoutSig.equals(lastLayoutSig)
+                || outsideText.getHeight() <= 0 || batteryBox.getWidth() <= 0)) {
+            lastLayoutSig = layoutSig;
+            ui.postDelayed(() -> { if (running && lastBundle != null) apply(lastBundle); }, 80);
+        }
+
+        // cabin temperature number, bottom, over the stock sticks (light or dark bar colour)
         Float setpoint = boxed(b, "sp_l");
         boolean showCabin = cfg(b, "hvac_on") == 1 && StatusFormat.cabinNumberVisible(
                 cfg(b, "gate_fan") == 1, b.getInt("fan", -1), setpoint, gear);
         cabinText.setTextSize(TypedValue.COMPLEX_UNIT_PX, cfg(b, "h_sp"));
-        cabinText.setTextColor(cfg(b, "h_fg"));
-        cabinText.setBackgroundColor(cfg(b, "h_bg"));
+        cabinText.setTextColor(StatusFormat.themeColor(dark, cfg(b, "h_fg"), cfg(b, "h_fg_dark")));
+        cabinText.setBackgroundColor(StatusFormat.themeColor(dark, cfg(b, "h_bg"), cfg(b, "h_bg_dark")));
         cabinText.setText(StatusFormat.temperatureText(setpoint, true));
         boolean fixed = cfg(b, "h_w") > 0 && cfg(b, "h_h") > 0;
         cabin.apply(showCabin, Gravity.TOP | Gravity.LEFT, cfg(b, "h_x"), cfg(b, "h_y"),
@@ -197,22 +342,27 @@ public class OverlayService extends Service {
     private final class Piece {
         final String name;
         final View view;
-        final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_SYSTEM_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT);
+        final boolean touchable;
+        final WindowManager.LayoutParams lp;
         boolean added;
         boolean failedLogged;
         String applied = "";
 
-        Piece(String name, View view) {
+        Piece(String name, View view, boolean touchable) {
             this.name = name;
             this.view = view;
+            this.touchable = touchable;
+            int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+            if (!touchable) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            int initialType = touchable
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_SYSTEM_OVERLAY;
+            this.lp = new WindowManager.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    initialType, flags, PixelFormat.TRANSLUCENT);
             lp.setTitle("assist-" + name);
         }
 
@@ -241,7 +391,7 @@ public class OverlayService extends Service {
         }
 
         private void add() {
-            for (int type : TYPES) {
+            for (int type : (touchable ? TOUCHABLE_TYPES : TYPES)) {
                 lp.type = type;
                 try {
                     wm.addView(view, lp);

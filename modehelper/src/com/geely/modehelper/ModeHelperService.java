@@ -45,6 +45,8 @@ public class ModeHelperService extends Service {
         cleanupInstaller();
         if (!running) {
             running = true;
+            WirelessCarplay.registerBtWatcher(this);
+            WirelessCarplay.applyDelayedIfEnabled(this);
             poll = new Thread(this::pollLoop, "helper-poll");
             poll.start();
         }
@@ -101,6 +103,9 @@ public class ModeHelperService extends Service {
         try {
             boolean ok = PowerWatch.register(car.powerManager(), state -> {
                 Log.i(TAG, "power state " + state);
+                if (state == PowerWatch.SUSPEND_EXIT) {
+                    WirelessCarplay.onCarWake(getApplicationContext());
+                }
             });
             Log.i(TAG, "power watch: " + (ok ? "registered" : "no power manager"));
         } catch (Throwable t) { Log.w(TAG, "power watch: " + t); }
