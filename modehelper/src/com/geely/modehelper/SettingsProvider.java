@@ -42,6 +42,16 @@ public class SettingsProvider extends ContentProvider {
         OverlayConfig cfg = OverlayConfig.of(ctx);
         Bundle b = CarStatus.get(ctx).read(cfg.get("hvac_area_l"), cfg.get("hvac_area_r"));
         cfg.put(b);
+        java.io.File customSnd = new java.io.File(ctx.getFilesDir(), "speed_alert_custom.audio");
+        android.content.SharedPreferences sp = ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE);
+        b.putBoolean("spd_snd_custom", customSnd.isFile() && customSnd.length() > 0);
+        b.putString("spd_snd_name", sp.getString("spd_snd_name", ""));
+        java.io.File avasSnd = new java.io.File(ctx.getFilesDir(), "avas_custom.audio");
+        b.putBoolean("avas_snd_custom", avasSnd.isFile() && avasSnd.length() > 0);
+        b.putString("avas_snd_name", sp.getString("avas_snd_name", ""));
+        java.io.File lockSnd = new java.io.File(ctx.getFilesDir(), "lock_custom.audio");
+        b.putBoolean("lock_snd_custom", lockSnd.isFile() && lockSnd.length() > 0);
+        b.putString("lock_snd_name", sp.getString("lock_snd_name", ""));
         return b;
     }
 
@@ -55,6 +65,19 @@ public class SettingsProvider extends ContentProvider {
             if ("overlay_set".equals(method)) {
                 String result = OverlayConfig.of(ctx).set(arg);
                 Log.i(CarMode.TAG, "overlay: " + result);
+                // Ensure OverlayService is running if speed alert, AVAS, or lock sound was toggled
+                if (arg != null && (arg.contains("spd_on=1") || arg.contains("avas_on=1") || arg.contains("lock_snd_on=1"))) {
+                    android.content.Intent si = new android.content.Intent(ctx, OverlayService.class);
+                    try { ctx.startForegroundService(si); } catch (Throwable t) {
+                        try { ctx.startService(si); } catch (Throwable ignored) { }
+                    }
+                }
+                // Sync stock AVAS mute/restore when custom AVAS is toggled
+                if (arg != null && (arg.contains("avas_on=1") || arg.contains("avas_on=0"))) {
+                    boolean customAvasOn = OverlayConfig.of(ctx).get("avas_on") == 1;
+                    java.io.File af = new java.io.File(ctx.getFilesDir(), "avas_custom.audio");
+                    setStockAvasModeAsync(ctx, (customAvasOn && af.isFile() && af.length() > 0) ? 0 : 1);
+                }
                 Bundle b = status(ctx);
                 b.putString("overlay_result", result);
                 return b;
@@ -104,6 +127,147 @@ public class SettingsProvider extends ContentProvider {
                 Bundle b = status(ctx);
                 b.putBoolean("write_ok", ok);
                 return b;
+            }
+            if ("drive_mode".equals(method)) {
+                Integer n = arg != null ? number(arg.trim()) : null;
+                int mode = extras != null && extras.containsKey("mode")
+                        ? extras.getInt("mode")
+                        : (n != null ? n : -1);
+                boolean ok = CarStatus.get(ctx).writeDriveMode(mode);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("regen_mode".equals(method)) {
+                Integer n = arg != null ? number(arg.trim()) : null;
+                int level = extras != null && extras.containsKey("level")
+                        ? extras.getInt("level")
+                        : (n != null ? n : -1);
+                boolean ok = CarStatus.get(ctx).writeRegenMode(level);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("fan_dir".equals(method)) {
+                Integer n = arg != null ? number(arg.trim()) : null;
+                int mask = extras != null && extras.containsKey("mask")
+                        ? extras.getInt("mask")
+                        : (n != null ? n : -1);
+                boolean ok = CarStatus.get(ctx).writeFanDirection(mask);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("hvac_temp".equals(method)) {
+                float temp = extras != null && extras.containsKey("temp")
+                        ? extras.getFloat("temp")
+                        : (arg != null && number(arg.trim()) != null ? number(arg.trim()) : 22f);
+                boolean ok = CarStatus.get(ctx).writeHvacTemp(temp);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("hvac_fan".equals(method)) {
+                Integer n = arg != null ? number(arg.trim()) : null;
+                int spd = extras != null && extras.containsKey("speed")
+                        ? extras.getInt("speed")
+                        : (n != null ? n : 3);
+                boolean ok = CarStatus.get(ctx).writeFanSpeed(spd);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("window_pos".equals(method)) {
+                String which = extras != null ? extras.getString("which", "all") : "all";
+                int pos = extras != null ? extras.getInt("pos", 0) : 0;
+                if (arg != null && arg.contains(":")) {
+                    String[] t = arg.split(":", 2);
+                    which = t[0];
+                    Integer n = number(t[1]);
+                    if (n != null) pos = n;
+                }
+                boolean ok = CarStatus.get(ctx).writeWindowPos(which, pos);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("trunk_open".equals(method)) {
+                String which = (arg != null && !arg.isEmpty()) ? arg : "rear";
+                String res = CarStatus.get(ctx).openTrunk(which);
+                Bundle b = status(ctx);
+                b.putString("trunk_result", res);
+                b.putBoolean("write_ok", "ok".equals(res));
+                return b;
+            }
+            if ("speed_sound_set".equals(method) || "custom_sound_set".equals(method)) {
+                String target = extras != null ? extras.getString("target", "speed") : "speed";
+                if (arg != null && !arg.isEmpty()) target = arg;
+                byte[] data = extras != null ? extras.getByteArray("data") : null;
+                String name = extras != null ? extras.getString("name", "custom") : "custom";
+                String fileName = soundFileForTarget(target);
+                String prefKey = soundNameKeyForTarget(target);
+                boolean ok = false;
+                if (fileName != null && data != null && data.length > 0 && data.length <= 4 * 1024 * 1024) {
+                    java.io.File dst = new java.io.File(ctx.getFilesDir(), fileName);
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(dst)) {
+                        fos.write(data);
+                        fos.flush();
+                        ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE)
+                                .edit().putString(prefKey, name).apply();
+                        if ("speed".equals(target)) {
+                            OverlayConfig.of(ctx).set("spd_snd=4");
+                        } else if ("avas".equals(target) && OverlayConfig.of(ctx).get("avas_on") == 1) {
+                            setStockAvasModeAsync(ctx, 0);
+                        }
+                        ok = true;
+                    } catch (Throwable t) {
+                        Log.w(CarMode.TAG, "custom_sound_set(" + target + "): " + t);
+                    }
+                }
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("speed_sound_clear".equals(method) || "custom_sound_clear".equals(method)) {
+                String target = (arg != null && !arg.isEmpty()) ? arg : "speed";
+                String fileName = soundFileForTarget(target);
+                String prefKey = soundNameKeyForTarget(target);
+                if (fileName != null) {
+                    new java.io.File(ctx.getFilesDir(), fileName).delete();
+                    ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE)
+                            .edit().remove(prefKey).apply();
+                    if ("speed".equals(target) && OverlayConfig.of(ctx).get("spd_snd") == 4) {
+                        OverlayConfig.of(ctx).set("spd_snd=2");
+                    } else if ("avas".equals(target)) {
+                        OverlayConfig.of(ctx).set("avas_on=0");
+                        setStockAvasModeAsync(ctx, 1);
+                    } else if ("lock".equals(target)) {
+                        OverlayConfig.of(ctx).set("lock_snd_on=0");
+                    }
+                }
+                return status(ctx);
+            }
+            if ("speed_alert_test".equals(method)) {
+                OverlayConfig cfg = OverlayConfig.of(ctx);
+                android.content.Intent ti = new android.content.Intent(ctx, OverlayService.class);
+                ti.putExtra("test_speed_alert", true);
+                ti.putExtra("test_spd_kmh", cfg.get("spd_kmh"));
+                ti.putExtra("test_spd_snd", cfg.get("spd_snd"));
+                try { ctx.startForegroundService(ti); } catch (Throwable t) {
+                    try { ctx.startService(ti); } catch (Throwable ignored) { }
+                }
+                return status(ctx);
+            }
+            if ("external_sound_test".equals(method)) {
+                OverlayConfig cfg = OverlayConfig.of(ctx);
+                String target = (arg != null && !arg.isEmpty()) ? arg : "lock";
+                android.content.Intent ti = new android.content.Intent(ctx, OverlayService.class);
+                ti.putExtra("test_ext_sound", target);
+                ti.putExtra("test_ext_vol", "avas".equals(target) ? cfg.get("avas_vol") : cfg.get("lock_vol"));
+                try { ctx.startForegroundService(ti); } catch (Throwable t) {
+                    try { ctx.startService(ti); } catch (Throwable ignored) { }
+                }
+                return status(ctx);
             }
             if ("carplay_wireless".equals(method)) {
                 String res;
@@ -170,6 +334,37 @@ public class SettingsProvider extends ContentProvider {
             Log.w(CarMode.TAG, "settings: " + e);
             return null;
         }
+    }
+
+    private static String soundFileForTarget(String target) {
+        if ("speed".equals(target)) return "speed_alert_custom.audio";
+        if ("avas".equals(target)) return "avas_custom.audio";
+        if ("lock".equals(target)) return "lock_custom.audio";
+        return null;
+    }
+
+    private static String soundNameKeyForTarget(String target) {
+        if ("speed".equals(target)) return "spd_snd_name";
+        if ("avas".equals(target)) return "avas_snd_name";
+        if ("lock".equals(target)) return "lock_snd_name";
+        return "spd_snd_name";
+    }
+
+    private static void setStockAvasModeAsync(Context ctx, final int mode) {
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            CarMode cm = new CarMode();
+            try {
+                if (cm.connect(app)) {
+                    Object res = cm.audioCall("setAVASMode", mode);
+                    Log.i(CarMode.TAG, "avas: setAVASMode(" + mode + ") -> " + res);
+                }
+            } catch (Throwable t) {
+                Log.w(CarMode.TAG, "avas: setAVASMode failed: " + t);
+            } finally {
+                cm.disconnect();
+            }
+        }, "avas-mode").start();
     }
 
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }

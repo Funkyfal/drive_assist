@@ -1,9 +1,11 @@
 package com.geely.modehelper;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.SystemClock;
 
+import com.geely.assist.core.RangeEstimator;
 import com.geely.assist.core.StatusFormat;
 
 /**
@@ -14,28 +16,51 @@ import com.geely.assist.core.StatusFormat;
 final class CarStatus {
     static final int PROP_OUTSIDE_TEMP = 557884279;     // int, degrees C = (raw - 80) / 2
     static final int PROP_SOC = 557885165;              // float, percent
+    static final int PROP_ODOMETER = 289407492;         // float/int, cumulative km
     static final int PROP_GEAR = 289408001;             // 1 N, 2 R, 4 P, 8 D
     static final int PROP_SPEED = 291504647;            // PERF_VEHICLE_SPEED, float, km/h
     /** Cabin temperature setpoint, float degrees C; readable per seat area (1 driver, 4 passenger). */
     static final int PROP_HVAC_SETPOINT = 358614275;
     /** Fan speed; 0 while the climate is off (the stock bar then says OFF). */
     static final int PROP_FAN_SPEED = 356517120;
+    /** Airflow direction bitmask (1=FACE, 2=FLOOR, 3=FACE|FLOOR, 4=DEFROST, 6=DEFROST|FLOOR). */
+    static final int PROP_FAN_DIR = 356517121;
+    static final int PROP_FAN_DIR_GEELY = 557846560;
     static final int FAN_AREA = 117;
     /** Verified HVAC boolean properties (READ_WRITE on {75, 0, 1, 2}). */
     static final int PROP_HVAC_POWER = 354419984;
     static final int PROP_HVAC_AC = 354419973;
     static final int PROP_HVAC_DEFROST = 354419975;
-    /** Electric window defroster (0x15200514, boolean): area 1 = front windshield, area 2 = rear window. */
+    /** Electric window defroster (0x15200514, boolean): area 2 = rear window. */
     static final int PROP_HVAC_ELECTRIC_DEFROST = 354419988;
+    /** Front windshield electric heat (0x2140b041 MMI_WASH_HEAT, INT32, area 0x75: 1=ON, 2=OFF). */
+    static final int PROP_FRONT_WIND_HEAT = 0x2140b041;
+    /** Front windshield heat BCM status fallback (0x21401039 HVAC_FRONTWIND_SHIELD_WARM, INT32). */
+    static final int PROP_FRONT_WIND_WARM_STS = 0x21401039;
     /** Geely door lock state per door (0x264020aa, INT32, areas 1, 4, 16, 64). */
     static final int PROP_DOOR_LOCK = 641736874;
+    /** Power windows (0=closed, 100=open): areas 16=FL, 64=FR, 256=RL, 1024=RR. */
+    static final int PROP_WINDOW_POS = 322964416;
+    static final int PROP_WINDOW_POS_GEELY = 591405227;
+    /** Trunk / hood latch actuation (DOOR_MOVE = 0x16400b01) and position (DOOR_POS = 373295872). */
+    static final int PROP_DOOR_MOVE = 0x16400b01;
+    static final int PROP_DOOR_POS = 373295872;
+    static final int AREA_HOOD = 0x10000000;
+    static final int AREA_REAR_TRUNK = 0x20000000;
+    static final int PROP_HOOD_STATUS = 0x2140801e;
+    /** Ignition state (557875211: 4 = ON/READY when driver is inside, 3 = standby/exited). */
+    static final int PROP_IGNITION_GEELY = 557875211;
+    static final int PROP_IGNITION = 289408009;
     /** Steering wheel heat (0x1140050d, INT32, area 0, -2..2; 0x2140a353 AC_SWHEAT). */
     static final int PROP_WHEEL_HEAT = 0x1140050d;
     static final int PROP_AC_SWHEAT = 0x2140a353;
+    /** Drive mode (0=ECO, 1=Comfort, 2=Sport) and regen level (0=Low, 1=Mid, 2=High). */
+    static final int PROP_DRIVE = CarMode.PROP_DRIVE;
+    static final int PROP_REGEN = CarMode.PROP_REGEN;
 
     private static final int[] HVAC_FLAG_AREAS = {75, 0, 1, 2};
     private static final int[] REAR_DEFROST_AREAS = {2};
-    private static final int[] FRONT_HEAT_AREAS = {1};
+    private static final int[] FRONT_HEAT_AREAS = {0x75, 0};
     private static final int[] LOCK_AREAS = {1, 4, 16, 64};
 
     private static CarStatus instance;
@@ -47,12 +72,18 @@ final class CarStatus {
 
     private final Context app;
     private final CarLink link;
+    private final SharedPreferences rangePrefs;
+    private final RangeEstimator rangeEst = new RangeEstimator(39.4, 50.0);
+    private long lastRangeSaveMs;
     private Bundle cache;
     private long cachedAt;
 
     private CarStatus(Context app) {
         this.app = app;
         this.link = new CarLink(app);
+        this.rangePrefs = app.getSharedPreferences("range_est", Context.MODE_PRIVATE);
+        String saved = rangePrefs.getString("win_v1", null);
+        if (saved != null) rangeEst.load(saved);
     }
 
     /** The readings; floats that cannot be read are NaN, the gear and the fan are -1. */
@@ -62,23 +93,36 @@ final class CarStatus {
         Bundle b = new Bundle();
         boolean ok = link.ensure();
         b.putBoolean("linked", ok);
-        Float outside = null, soc = null, speed = null, left = null, right = null;
-        int gear = -1, fan = -1;
+        Float outside = null, soc = null, speed = null, left = null, right = null, odo = null;
+        boolean charging = false;
+        int gear = -1, fan = -1, fanDir = -1, ignition = -1;
         int hvacPower = -1, hvacAc = -1, hvacDefrost = -1, hvacRearDefrost = -1, hvacFrontHeat = -1, doorLock = -1;
         int wheelHeat = -1, acSwHeat = -1;
+        int driveMode = -1, regenMode = -1;
+        int hoodOpen = -1, trunkOpen = -1;
         boolean doorLockAvail = false;
         if (ok) {
             outside = StatusFormat.outsideCelsius(link.readInt(PROP_OUTSIDE_TEMP, 0));
             soc = link.readFloat(PROP_SOC, 0);
             if (soc == null) soc = link.readFloat(PROP_SOC, 1);
+            odo = link.readNumber(PROP_ODOMETER, 0);
+            if (odo == null) odo = link.readNumber(PROP_ODOMETER, 1);
+            Integer chgSw = link.readInt(CarMode.CHARGE_SWITCH, 0);
+            charging = (chgSw != null && chgSw == CarMode.CHARGE_ON);
             speed = link.readFloat(PROP_SPEED, 0);
             if (speed == null) speed = link.readFloat(PROP_SPEED, 1);
             for (int a : new int[] {0, 1, 16777216}) {
                 Integer g = link.readInt(PROP_GEAR, a);
                 if (g != null) { gear = g; break; }
             }
+            Integer ign = readIntFirst(PROP_IGNITION_GEELY, new int[] {0, 1});
+            if (ign == null) ign = readIntFirst(PROP_IGNITION, new int[] {0, 1});
+            if (ign != null) ignition = ign;
             Integer f = link.readInt(PROP_FAN_SPEED, FAN_AREA);
             if (f != null) fan = f;
+            Integer fd = readIntFirst(PROP_FAN_DIR, new int[] {FAN_AREA, 0, 1});
+            if (fd == null) fd = readIntFirst(PROP_FAN_DIR_GEELY, new int[] {0, FAN_AREA, 1});
+            if (fd != null) fanDir = fd;
             left = link.readNumber(PROP_HVAC_SETPOINT, areaLeft);
             right = link.readNumber(PROP_HVAC_SETPOINT, areaRight);
 
@@ -86,13 +130,39 @@ final class CarStatus {
             hvacAc = readBoolFlag(PROP_HVAC_AC, HVAC_FLAG_AREAS);
             hvacDefrost = readBoolFlag(PROP_HVAC_DEFROST, HVAC_FLAG_AREAS);
             hvacRearDefrost = readBoolFlag(PROP_HVAC_ELECTRIC_DEFROST, REAR_DEFROST_AREAS);
-            hvacFrontHeat = readBoolFlag(PROP_HVAC_ELECTRIC_DEFROST, FRONT_HEAT_AREAS);
+            hvacFrontHeat = readBoolFlag(PROP_FRONT_WIND_HEAT, FRONT_HEAT_AREAS);
+            if (hvacFrontHeat < 0) {
+                Integer fh = readIntFirst(PROP_FRONT_WIND_HEAT, FRONT_HEAT_AREAS);
+                if (fh != null) hvacFrontHeat = (fh == 1) ? 1 : 0;
+            }
 
             Integer wh = link.readInt(PROP_WHEEL_HEAT, 0);
             Integer acSw = link.readInt(PROP_AC_SWHEAT, 0);
             if (wh != null) wheelHeat = wh;
             else if (acSw != null) wheelHeat = acSw;
             if (acSw != null) acSwHeat = acSw;
+
+            Integer dm = readIntFirst(PROP_DRIVE, CarMode.DRIVE_AREAS);
+            if (dm != null) {
+                if (dm == CarMode.DRIVE_ECO) driveMode = 0;
+                else if (dm == CarMode.DRIVE_COMFORT) driveMode = 1;
+                else if (dm == CarMode.DRIVE_SPORT) driveMode = 2;
+            }
+            Integer rm = readIntFirst(PROP_REGEN, CarMode.REGEN_AREAS);
+            if (rm != null) {
+                if (rm == CarMode.REGEN_LOW) regenMode = 0;
+                else if (rm == CarMode.REGEN_MID) regenMode = 1;
+                else if (rm == CarMode.REGEN_HIGH) regenMode = 2;
+            }
+            Integer hs = link.readInt(PROP_HOOD_STATUS, 0);
+            if (hs != null) {
+                hoodOpen = (hs == 1) ? 1 : 0;
+            } else {
+                Integer hp = link.readInt(PROP_DOOR_POS, AREA_HOOD);
+                if (hp != null) hoodOpen = (hp == 1) ? 1 : 0;
+            }
+            Integer ts = link.readInt(PROP_DOOR_POS, AREA_REAR_TRUNK);
+            if (ts != null) trunkOpen = (ts == 1) ? 1 : 0;
 
             int[] lockAreas = link.areasFor(PROP_DOOR_LOCK);
             if (lockAreas == null || lockAreas.length == 0) lockAreas = LOCK_AREAS;
@@ -106,9 +176,40 @@ final class CarStatus {
         }
         b.putFloat("outside", outside == null ? Float.NaN : outside);
         b.putFloat("soc", soc == null ? Float.NaN : soc);
+        b.putFloat("odo_km", odo == null ? Float.NaN : odo);
+        b.putBoolean("charging", charging);
         b.putFloat("speed", speed == null ? Float.NaN : speed);
+
+        // Real-world range estimation with weather + climate/heater prior and rolling trip learning
+        double prior = 14.0;
+        if (outside != null && outside < 15f) {
+            prior += Math.min(8.0, (15.0 - outside) * 0.22);
+        }
+        if (hvacPower == 1 && (outside == null || outside < 12f)) {
+            prior += 2.2;
+        }
+        if (wheelHeat > 0) prior += 0.6;
+        if (hvacFrontHeat == 1) prior += 0.7;
+        if (hvacRearDefrost == 1) prior += 0.6;
+        rangeEst.setPriorKwh100(prior);
+
+        if (ok && odo != null && soc != null && !charging) {
+            double spdVal = (speed != null && !Float.isNaN(speed)) ? speed : 0.0;
+            rangeEst.accept(now, odo, soc, gear >= 0 ? gear : null, spdVal);
+            if (now - lastRangeSaveMs >= 30_000L) {
+                lastRangeSaveMs = now;
+                rangePrefs.edit().putString("win_v1", rangeEst.save()).apply();
+            }
+        }
+        RangeEstimator.Estimate est = (soc != null) ? rangeEst.estimate(soc) : null;
+        b.putFloat("range_km", est == null ? Float.NaN : (float) est.rangeKm);
+        b.putFloat("range_cons", est == null ? Float.NaN : (float) est.consumptionKwh100);
+        b.putFloat("range_win_km", est == null ? 0f : (float) est.windowKm);
+        b.putFloat("range_weight", est == null ? 0f : (float) est.recentWeight);
         b.putInt("gear", gear);
+        b.putInt("ignition", ignition);
         b.putInt("fan", fan);
+        b.putInt("fan_dir", fanDir);
         b.putFloat("sp_l", left == null ? Float.NaN : left);
         b.putFloat("sp_r", right == null ? Float.NaN : right);
         b.putInt("hvac_power", hvacPower);
@@ -118,6 +219,10 @@ final class CarStatus {
         b.putInt("hvac_front_heat", hvacFrontHeat);
         b.putInt("wheel_heat", wheelHeat);
         b.putInt("ac_swheat", acSwHeat);
+        b.putInt("drive_mode", driveMode);
+        b.putInt("regen_mode", regenMode);
+        b.putInt("hood_open", hoodOpen);
+        b.putInt("trunk_open", trunkOpen);
         b.putInt("door_lock", doorLock);
         b.putBoolean("door_lock_avail", doorLockAvail);
 
@@ -144,13 +249,24 @@ final class CarStatus {
 
     synchronized boolean writeHvacFlag(String which, boolean on) {
         if (!link.ensure()) return false;
+        if ("front_heat".equals(which)) {
+            int val = on ? 1 : 2; // MMI_WASH_HEAT: 1=ON, 2=OFF
+            boolean ok = false;
+            for (int a : FRONT_HEAT_AREAS) {
+                if (link.writeInt(PROP_FRONT_WIND_HEAT, a, val)) { ok = true; break; }
+            }
+            if (!ok) {
+                ok = link.writeInt(PROP_FRONT_WIND_WARM_STS, 0, on ? 1 : 0);
+            }
+            if (ok) cache = null;
+            return ok;
+        }
         int prop;
         int[] areas = HVAC_FLAG_AREAS;
         if ("power".equals(which)) prop = PROP_HVAC_POWER;
         else if ("ac".equals(which)) prop = PROP_HVAC_AC;
         else if ("defrost".equals(which)) prop = PROP_HVAC_DEFROST;
         else if ("rear_defrost".equals(which)) { prop = PROP_HVAC_ELECTRIC_DEFROST; areas = REAR_DEFROST_AREAS; }
-        else if ("front_heat".equals(which)) { prop = PROP_HVAC_ELECTRIC_DEFROST; areas = FRONT_HEAT_AREAS; }
         else return false;
         boolean ok = writeBoolFlag(prop, areas, on);
         if (ok) cache = null;
@@ -164,6 +280,125 @@ final class CarStatus {
         if (!ok) ok = link.writeInt(PROP_AC_SWHEAT, 0, clamped > 0 ? 1 : 0);
         if (ok) cache = null;
         return ok;
+    }
+
+    /** mask: 1=FACE, 2=FLOOR, 3=FACE|FLOOR, 4=DEFROST, 6=DEFROST|FLOOR (5 rejected by ECU). */
+    synchronized boolean writeFanDirection(int mask) {
+        if (mask != 1 && mask != 2 && mask != 3 && mask != 4 && mask != 6) return false;
+        if (!link.ensure()) return false;
+        // Avoid redundant damper writes when already in requested position
+        Integer cur = readIntFirst(PROP_FAN_DIR, new int[] {FAN_AREA, 0, 1});
+        if (cur == null) cur = readIntFirst(PROP_FAN_DIR_GEELY, new int[] {0, FAN_AREA, 1});
+        if (cur != null && cur == mask) return true;
+        boolean ok = false;
+        for (int a : new int[] {FAN_AREA, 0, 1}) {
+            if (link.writeInt(PROP_FAN_DIR, a, mask)) { ok = true; break; }
+        }
+        if (!ok) {
+            for (int a : new int[] {0, FAN_AREA, 1}) {
+                if (link.writeInt(PROP_FAN_DIR_GEELY, a, mask)) { ok = true; break; }
+            }
+        }
+        if (ok) cache = null;
+        return ok;
+    }
+
+    /** mode: 0=ECO, 1=Comfort, 2=Sport. */
+    synchronized boolean writeDriveMode(int mode) {
+        if (!link.ensure()) return false;
+        int raw;
+        if (mode == 0) raw = CarMode.DRIVE_ECO;
+        else if (mode == 1) raw = CarMode.DRIVE_COMFORT;
+        else if (mode == 2) raw = CarMode.DRIVE_SPORT;
+        else return false;
+        boolean ok = false;
+        for (int a : CarMode.DRIVE_AREAS) {
+            if (link.writeInt(PROP_DRIVE, a, raw)) { ok = true; break; }
+        }
+        if (ok) cache = null;
+        return ok;
+    }
+
+    /** level: 0=Low, 1=Mid, 2=High. */
+    synchronized boolean writeRegenMode(int level) {
+        if (!link.ensure()) return false;
+        int raw;
+        if (level == 0) raw = CarMode.REGEN_LOW;
+        else if (level == 1) raw = CarMode.REGEN_MID;
+        else if (level == 2) raw = CarMode.REGEN_HIGH;
+        else return false;
+        boolean ok = false;
+        for (int a : CarMode.REGEN_AREAS) {
+            if (link.writeInt(PROP_REGEN, a, raw)) { ok = true; break; }
+        }
+        if (ok) cache = null;
+        return ok;
+    }
+
+    /** Sets cabin temperature setpoint (16..32 C) on driver/passenger areas. */
+    synchronized boolean writeHvacTemp(float celsius) {
+        if (!link.ensure()) return false;
+        float clamped = Math.max(16f, Math.min(32f, Math.round(celsius)));
+        boolean ok = false;
+        for (int a : new int[] {1, 4, 31, 44, 0}) {
+            if (link.writeFloat(PROP_HVAC_SETPOINT, a, clamped)) ok = true;
+        }
+        if (ok) cache = null;
+        return ok;
+    }
+
+    /** Sets blower fan speed (0..8). */
+    synchronized boolean writeFanSpeed(int speed) {
+        if (!link.ensure()) return false;
+        int clamped = Math.max(0, Math.min(8, speed));
+        boolean ok = false;
+        for (int a : new int[] {FAN_AREA, 0, 1}) {
+            if (link.writeInt(PROP_FAN_SPEED, a, clamped)) { ok = true; break; }
+        }
+        if (ok) cache = null;
+        return ok;
+    }
+
+    /** Sets window position (0=closed..100=open) for "all", "fl", "fr", "rl", or "rr". */
+    synchronized boolean writeWindowPos(String which, int pos) {
+        if (!link.ensure()) return false;
+        int clamped = Math.max(0, Math.min(100, pos));
+        int[] areas;
+        if ("fl".equals(which)) areas = new int[] {16};
+        else if ("fr".equals(which)) areas = new int[] {64};
+        else if ("rl".equals(which)) areas = new int[] {256};
+        else if ("rr".equals(which)) areas = new int[] {1024};
+        else areas = new int[] {16, 64, 256, 1024};
+        boolean ok = false;
+        for (int a : areas) {
+            boolean w = link.writeInt(PROP_WINDOW_POS, a, clamped);
+            if (!w) w = link.writeInt(PROP_WINDOW_POS_GEELY, a, clamped);
+            if (w) ok = true;
+        }
+        if (ok) cache = null;
+        return ok;
+    }
+
+    /**
+     * Opens front trunk ("front") or rear trunk ("rear") via DOOR_MOVE (0x16400b01).
+     * Strictly gated to Park + stationary for safety.
+     */
+    synchronized String openTrunk(String which) {
+        if (!link.ensure()) return "no_car";
+        Integer gear = null;
+        for (int a : new int[] {0, 1, 16777216}) {
+            gear = link.readInt(PROP_GEAR, a);
+            if (gear != null) break;
+        }
+        Float spd = link.readFloat(PROP_SPEED, 0);
+        if ((gear != null && gear != CarMode.GEAR_PARK) || (spd != null && spd >= 1.0f)) {
+            return "not_in_park";
+        }
+        int area = "front".equals(which) ? AREA_HOOD : AREA_REAR_TRUNK;
+        boolean ok = link.writeInt(PROP_DOOR_MOVE, area, 1);
+        if (!ok) ok = link.writeBool(PROP_DOOR_MOVE, area, true);
+        if (ok) cache = null;
+        return ok ? "ok" : "write_failed";
     }
 
     private Integer readIntFirst(int prop, int[] areas) {

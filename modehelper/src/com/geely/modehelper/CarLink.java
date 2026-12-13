@@ -84,6 +84,19 @@ final class CarLink {
         }
     }
 
+    boolean writeFloat(int prop, int area, float value) {
+        CarPropertyManager m = cpm;
+        if (m == null) return false;
+        try {
+            m.setFloatProperty(prop, area, value);
+            Log.i(TAG, "carlink: writeFloat " + prop + "@" + area + " = " + value);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "carlink: writeFloat " + prop + "@" + area + ": " + t);
+            return false;
+        }
+    }
+
     Boolean readBool(int prop, int area) {
         CarPropertyManager m = cpm;
         if (m == null) return null;

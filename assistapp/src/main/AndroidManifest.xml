@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <application
         android:allowBackup="false"
@@ -47,5 +50,15 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <meta-data android:name="distractionOptimized" android:value="true" />
         </activity>
+
+        <service android:name=".VoiceControlService"
+            android:exported="true" />
+
+        <receiver android:name=".VoiceKeyReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="ecarx.intent.action.ECARX_KEY_RVOICEASSIST_EVENT" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
