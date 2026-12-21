@@ -99,7 +99,7 @@ public class WifiActivity extends Activity {
         sp.rightMargin = dp(18);
         header.addView(scanBtn, sp);
 
-        wifiSwitch = new Switch(this);
+        wifiSwitch = AppTheme.createSwitch(this);
         wifiSwitch.setScaleX(1.35f);
         wifiSwitch.setScaleY(1.35f);
         wifiSwitch.setOnCheckedChangeListener((v, checked) -> {
@@ -182,7 +182,7 @@ public class WifiActivity extends Activity {
 
     private void render(String method, Bundle b) {
         if (b == null) {
-            subtitle.setText("Нет связи с ModeHelper");
+            subtitle.setText(Strings.tr("Нет связи с ModeHelper"));
             subtitle.setTextColor(BAD);
             return;
         }
@@ -208,13 +208,13 @@ public class WifiActivity extends Activity {
         scanBtn.setAlpha(enabled ? 1f : 0.45f);
 
         if (!enabled) {
-            subtitle.setText("Wi-Fi выключен");
+            subtitle.setText(Strings.tr("Wi-Fi выключен"));
             subtitle.setTextColor(MUTED);
         } else if (connected && !activeSsid.isEmpty()) {
-            subtitle.setText("Подключено: " + activeSsid + (ip.isEmpty() ? "" : " · " + ip));
+            subtitle.setText(Strings.tr("Подключено: " + activeSsid + (ip.isEmpty() ? "" : " · " + ip)));
             subtitle.setTextColor(GOOD);
         } else {
-            subtitle.setText("Включён, сеть не выбрана");
+            subtitle.setText(Strings.tr("Включён, сеть не выбрана"));
             subtitle.setTextColor(MUTED);
         }
 
@@ -318,8 +318,8 @@ public class WifiActivity extends Activity {
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(ssid)
                     .setMessage(subtitle.getText())
-                    .setNegativeButton("Забыть сеть", (d, w) -> doForget(ssid, netId))
-                    .setPositiveButton("Закрыть", null)
+                    .setNegativeButton(Strings.tr("Забыть сеть"), (d, w) -> doForget(ssid, netId))
+                    .setPositiveButton(Strings.tr("Закрыть"), null)
                     .show();
             return;
         }
@@ -353,14 +353,14 @@ public class WifiActivity extends Activity {
         box.setPadding(dp(28), dp(18), dp(28), dp(8));
 
         final EditText input = new EditText(this);
-        input.setHint("Пароль Wi-Fi");
+        input.setHint(Strings.tr("Пароль Wi-Fi"));
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         input.setSingleLine(true);
         box.addView(input);
 
         CheckBox showPw = new CheckBox(this);
-        showPw.setText("Показать пароль");
+        showPw.setText(Strings.tr("Показать пароль"));
         showPw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         showPw.setPadding(0, dp(12), 0, 0);
         showPw.setOnCheckedChangeListener((btn, checked) -> {
@@ -373,10 +373,10 @@ public class WifiActivity extends Activity {
         box.addView(showPw);
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Подключение к «" + ssid + "»")
+                .setTitle(Strings.tr("Подключение к «" + ssid + "»"))
                 .setView(box)
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Подключиться", (d, w) -> {
+                .setNegativeButton(Strings.tr("Отмена"), null)
+                .setPositiveButton(Strings.tr("Подключиться"), (d, w) -> {
                     String pw = input.getText() != null ? input.getText().toString() : "";
                     if (pw.isEmpty()) {
                         setNotice("Введите пароль для " + ssid, BAD);
@@ -394,10 +394,10 @@ public class WifiActivity extends Activity {
 
     private void confirmForget(String ssid, int netId) {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Забыть сеть?")
-                .setMessage("Удалить сохранённый пароль для «" + ssid + "»?")
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Забыть", (d, w) -> doForget(ssid, netId))
+                .setTitle(Strings.tr("Забыть сеть?"))
+                .setMessage(Strings.tr("Удалить сохранённый пароль для «" + ssid + "»?"))
+                .setNegativeButton(Strings.tr("Отмена"), null)
+                .setPositiveButton(Strings.tr("Забыть"), (d, w) -> doForget(ssid, netId))
                 .show();
     }
 

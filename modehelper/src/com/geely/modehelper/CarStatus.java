@@ -15,6 +15,7 @@ import com.geely.assist.core.StatusFormat;
  */
 final class CarStatus {
     static final int PROP_OUTSIDE_TEMP = 557884279;     // int, degrees C = (raw - 80) / 2
+    static final int PROP_INFO_VIN = 0x11100100;        // 286261504, INFO_VIN String
     static final int PROP_SOC = 557885165;              // float, percent
     static final int PROP_ODOMETER = 289407492;         // float/int, cumulative km
     static final int PROP_GEAR = 289408001;             // 1 N, 2 R, 4 P, 8 D
@@ -82,7 +83,7 @@ final class CarStatus {
         this.app = app;
         this.link = new CarLink(app);
         this.rangePrefs = app.getSharedPreferences("range_est", Context.MODE_PRIVATE);
-        String saved = rangePrefs.getString("win_v1", null);
+        String saved = rangePrefs.getString("win_v2", null);
         if (saved != null) rangeEst.load(saved);
     }
 
@@ -94,7 +95,9 @@ final class CarStatus {
         boolean ok = link.ensure();
         b.putBoolean("linked", ok);
         Float outside = null, soc = null, speed = null, left = null, right = null, odo = null;
+        float chargeKw = Float.NaN;
         boolean charging = false;
+        boolean drvDoorOpen = false;
         int gear = -1, fan = -1, fanDir = -1, ignition = -1;
         int hvacPower = -1, hvacAc = -1, hvacDefrost = -1, hvacRearDefrost = -1, hvacFrontHeat = -1, doorLock = -1;
         int wheelHeat = -1, acSwHeat = -1;
@@ -109,6 +112,18 @@ final class CarStatus {
             if (odo == null) odo = link.readNumber(PROP_ODOMETER, 1);
             Integer chgSw = link.readInt(CarMode.CHARGE_SWITCH, 0);
             charging = (chgSw != null && chgSw == CarMode.CHARGE_ON);
+            if (charging) {
+                Float cAmp = link.readFloat(CarMode.CHARGE_CURRENT, 0);
+                if (cAmp == null) cAmp = link.readFloat(CarMode.CHARGE_CURRENT, 1);
+                Float cVolt = link.readFloat(CarMode.CHARGE_VOLTAGE, 0);
+                if (cVolt == null) cVolt = link.readFloat(CarMode.CHARGE_VOLTAGE, 1);
+                if (cAmp != null && cVolt != null && cAmp >= 0f && cVolt > 50f) {
+                    chargeKw = (cAmp * cVolt) / 1000.0f;
+                }
+            }
+            Integer drvDoor = link.readInt(SeatHeatAutomation.PROP_DOOR_OPEN, SeatHeatAutomation.AREA_DRIVER);
+            if (drvDoor == null) drvDoor = link.readInt(PROP_DOOR_POS, SeatHeatAutomation.AREA_DRIVER);
+            drvDoorOpen = (drvDoor != null && drvDoor == 1);
             speed = link.readFloat(PROP_SPEED, 0);
             if (speed == null) speed = link.readFloat(PROP_SPEED, 1);
             for (int a : new int[] {0, 1, 16777216}) {
@@ -178,6 +193,8 @@ final class CarStatus {
         b.putFloat("soc", soc == null ? Float.NaN : soc);
         b.putFloat("odo_km", odo == null ? Float.NaN : odo);
         b.putBoolean("charging", charging);
+        b.putFloat("charge_kw", chargeKw);
+        b.putBoolean("drv_door_open", drvDoorOpen);
         b.putFloat("speed", speed == null ? Float.NaN : speed);
 
         // Real-world range estimation with weather + climate/heater prior and rolling trip learning
@@ -198,10 +215,12 @@ final class CarStatus {
             rangeEst.accept(now, odo, soc, gear >= 0 ? gear : null, spdVal);
             if (now - lastRangeSaveMs >= 30_000L) {
                 lastRangeSaveMs = now;
-                rangePrefs.edit().putString("win_v1", rangeEst.save()).apply();
+                rangePrefs.edit().putString("win_v2", rangeEst.save()).apply();
             }
         }
         RangeEstimator.Estimate est = (soc != null) ? rangeEst.estimate(soc) : null;
+        b.putDouble("odometer", odo == null ? Double.NaN : odo);
+        updateDailyTrip(b, odo, soc, charging);
         b.putFloat("range_km", est == null ? Float.NaN : (float) est.rangeKm);
         b.putFloat("range_cons", est == null ? Float.NaN : (float) est.consumptionKwh100);
         b.putFloat("range_win_km", est == null ? 0f : (float) est.windowKm);
@@ -241,10 +260,127 @@ final class CarStatus {
         b.putBoolean("cp_wireless", WirelessCarplay.isEnabled(app));
         b.putString("cp_target_mac", WirelessCarplay.getTargetMac(app));
         b.putString("cp_bt_devices", WirelessCarplay.encodeBondedDevices());
+        MediaBridge.putStatus(app, b);
 
         cache = b;
         cachedAt = now;
         return new Bundle(b);
+    }
+
+    private double lastKnownOdo = Double.NaN;
+    private float lastKnownSoc = Float.NaN;
+
+    private void updateDailyTrip(Bundle b, Float odo, Float soc, boolean charging) {
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date());
+        String savedDate = rangePrefs.getString("daily_date", "");
+        double startOdo = Double.longBitsToDouble(rangePrefs.getLong("daily_start_odo",
+                Double.doubleToRawLongBits(Double.NaN)));
+        float usedKwh = rangePrefs.getFloat("daily_used_kwh", 0f);
+
+        if (odo != null && !Float.isNaN(odo) && odo > 0f) {
+            double odoVal = odo.doubleValue();
+            if (!today.equals(savedDate) || Double.isNaN(startOdo) || odoVal < startOdo) {
+                startOdo = odoVal;
+                usedKwh = 0f;
+                rangePrefs.edit()
+                        .putString("daily_date", today)
+                        .putLong("daily_start_odo", Double.doubleToRawLongBits(startOdo))
+                        .putFloat("daily_used_kwh", 0f)
+                        .apply();
+            } else if (soc != null && !Float.isNaN(lastKnownSoc) && !charging) {
+                float dSoc = lastKnownSoc - soc;
+                if (dSoc > 0.01f && dSoc < 5f) {
+                    usedKwh += (dSoc / 100f) * 39.4f;
+                    rangePrefs.edit().putFloat("daily_used_kwh", usedKwh).apply();
+                }
+            }
+            lastKnownOdo = odoVal;
+            if (soc != null) lastKnownSoc = soc;
+            b.putFloat("daily_km", (float) Math.max(0.0, odoVal - startOdo));
+            b.putFloat("daily_kwh", usedKwh);
+        } else {
+            b.putFloat("daily_km", Float.NaN);
+            b.putFloat("daily_kwh", Float.NaN);
+        }
+    }
+
+    synchronized void resetDailyTrip() {
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date());
+        double odo = lastKnownOdo;
+        if (Double.isNaN(odo)) {
+            Float cur = link.readNumber(PROP_ODOMETER, 0);
+            if (cur == null) cur = link.readNumber(PROP_ODOMETER, 1);
+            if (cur != null) odo = cur.doubleValue();
+        }
+        SharedPreferences.Editor e = rangePrefs.edit()
+                .putString("daily_date", today)
+                .putFloat("daily_used_kwh", 0f);
+        if (!Double.isNaN(odo) && odo > 0.0) {
+            e.putLong("daily_start_odo", Double.doubleToRawLongBits(odo));
+        }
+        e.apply();
+        cachedAt = 0;
+    }
+
+    /** Reads car VIN, head unit firmware version, trim heuristic, and installed APK versions. */
+    synchronized Bundle readDeviceSnapshot(Context ctx) {
+        Bundle b = new Bundle();
+        boolean ok = link.ensure();
+        String vin = ok ? link.readString(PROP_INFO_VIN, 0) : null;
+        if (vin == null || vin.length() < 5) vin = getSysProp("persist.sys.vin");
+        if (vin == null || vin.length() < 5) vin = getSysProp("ro.vendor.vin");
+        if (vin == null || vin.length() < 5) vin = getSysProp("ro.boot.serialno");
+        if (vin == null || vin.length() < 5) vin = getSysProp("ro.serialno");
+        if (vin == null || vin.length() < 5) {
+            String aid = android.provider.Settings.Secure.getString(
+                    ctx.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+            vin = (aid != null && !aid.isEmpty()) ? ("ID-" + aid.toUpperCase(java.util.Locale.US)) : "UNKNOWN";
+        }
+        b.putString("vin", vin.trim().toUpperCase(java.util.Locale.US));
+
+        String disp = android.os.Build.DISPLAY != null ? android.os.Build.DISPLAY : "";
+        String inc = android.os.Build.VERSION.INCREMENTAL != null ? android.os.Build.VERSION.INCREMENTAL : "";
+        String huVer = !disp.isEmpty() ? (inc.isEmpty() || disp.contains(inc) ? disp : (disp + " / " + inc)) : inc;
+        b.putString("hu_version", huVer);
+        b.putString("fingerprint", android.os.Build.FINGERPRINT != null ? android.os.Build.FINGERPRINT : "");
+
+        // Trim detection: check electric front windshield heat / wheel heat presence + model prop
+        String trim = "PRO";
+        if (ok) {
+            Boolean fHeat = link.readBool(PROP_FRONT_WIND_HEAT, 0x75);
+            Integer wHeat = link.readInt(PROP_WHEEL_HEAT, 0);
+            if (fHeat != null || wHeat != null) trim = "MAX";
+        }
+        String modelProp = getSysProp("ro.product.model");
+        if (modelProp != null && !modelProp.isEmpty()) {
+            b.putString("model", modelProp);
+        }
+        b.putString("trim", trim);
+
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            android.content.pm.PackageInfo hi = pm.getPackageInfo(ctx.getPackageName(), 0);
+            b.putString("helper_version", hi.versionName != null ? hi.versionName : "");
+            b.putInt("helper_version_code", hi.versionCode);
+            try {
+                android.content.pm.PackageInfo ai = pm.getPackageInfo("com.geely.assist.app", 0);
+                b.putString("app_version", ai.versionName != null ? ai.versionName : "");
+                b.putInt("app_version_code", ai.versionCode);
+            } catch (Throwable ignored) { }
+        } catch (Throwable ignored) { }
+        return b;
+    }
+
+    private static String getSysProp(String key) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Object val = sp.getMethod("get", String.class, String.class).invoke(null, key, "");
+            return val != null ? val.toString().trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     synchronized boolean writeHvacFlag(String which, boolean on) {

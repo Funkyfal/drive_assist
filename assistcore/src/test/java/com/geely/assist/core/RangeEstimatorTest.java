@@ -95,6 +95,25 @@ public class RangeEstimatorTest {
         assertEquals(15.0, e.estimate(50).consumptionKwh100, 0.5);
     }
 
+    @Test public void quantizedSocAtFastPollingRateTracksRealConsumption() {
+        RangeEstimator e = estimator(50);
+        // Simulate 400ms polling with 0.5% quantized SoC drops at 20 kWh/100km over 25 km
+        double curOdo = 1000.0;
+        double curSoc = 80.0;
+        double exactSoc = 80.0;
+        long t = 1_000_000L;
+        for (int i = 0; i < 4500; i++) { // 30 minutes at 50 km/h = 25 km
+            t += 400L;
+            double dKm = 50.0 * (0.4 / 3600.0);
+            curOdo += dKm;
+            exactSoc -= (dKm * 20.0 / 100.0) / 39.4 * 100.0;
+            curSoc = Math.round(exactSoc * 2.0) / 2.0; // 0.5% steps
+            e.accept(t, curOdo, curSoc, 8, 50.0);
+        }
+        RangeEstimator.Estimate r = e.estimate(curSoc);
+        assertEquals(20.0, r.consumptionKwh100, 1.0);
+    }
+
     @Test public void netRegenerationIsClampedToTheFloor() {
         RangeEstimator e = estimator(50);
         drive(e, 10, -5.0, 72);     // a long descent

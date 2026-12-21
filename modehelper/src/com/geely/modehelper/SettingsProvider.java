@@ -31,17 +31,35 @@ import android.util.Log;
  * Guarded by the signature permission in the manifest.
  */
 public class SettingsProvider extends ContentProvider {
+    private static volatile boolean overlayEnsured = false;
+
     @Override public boolean onCreate() { return true; }
+
+    private static void ensureOverlayRunning(Context ctx) {
+        if (StealthMode.isActive(ctx)) return;
+        if (overlayEnsured) return;
+        overlayEnsured = true;
+        try {
+            android.content.Intent si = new android.content.Intent(ctx, OverlayService.class);
+            ctx.startForegroundService(si);
+        } catch (Throwable t) {
+            try { ctx.startService(new android.content.Intent(ctx, OverlayService.class)); } catch (Throwable ignored) { }
+        }
+    }
 
     private static Integer number(String s) {
         try { return Integer.parseInt(s); }
         catch (NumberFormatException e) { return null; }
     }
 
+    private static volatile long lastManualFrontHeatOnMs = 0L;
+
     private static Bundle status(Context ctx) {
         OverlayConfig cfg = OverlayConfig.of(ctx);
         Bundle b = CarStatus.get(ctx).read(cfg.get("hvac_area_l"), cfg.get("hvac_area_r"));
         cfg.put(b);
+        b.putLong("manual_fheat_ms", lastManualFrontHeatOnMs);
+        b.putBoolean("adb_enabled", AdbControl.isEnabled(ctx));
         java.io.File customSnd = new java.io.File(ctx.getFilesDir(), "speed_alert_custom.audio");
         android.content.SharedPreferences sp = ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE);
         b.putBoolean("spd_snd_custom", customSnd.isFile() && customSnd.length() > 0);
@@ -60,6 +78,16 @@ public class SettingsProvider extends ContentProvider {
         if (ctx == null || method == null) return null;
         try {
             if ("status".equals(method)) {
+                ensureOverlayRunning(ctx);
+                return status(ctx);
+            }
+            if ("adb_set".equals(method)) {
+                boolean enabled = extras != null && extras.containsKey("enabled")
+                        ? extras.getBoolean("enabled")
+                        : ("1".equals(arg) || "on".equalsIgnoreCase(arg) || "true".equalsIgnoreCase(arg));
+                ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE)
+                        .edit().putBoolean("adb_want_on", enabled).commit();
+                AdbControl.setIndefinite(ctx, enabled);
                 return status(ctx);
             }
             if ("overlay_set".equals(method)) {
@@ -113,7 +141,16 @@ public class SettingsProvider extends ContentProvider {
                     which = t[0];
                     on = "1".equals(t[1]) || "on".equalsIgnoreCase(t[1]) || "true".equalsIgnoreCase(t[1]);
                 }
-                boolean ok = CarStatus.get(ctx).writeHvacFlag(which, on);
+                boolean ok;
+                if (on && HeatProgramRunner.isKnownKey(which) && HeatProgramRunner.startIfEnabled(ctx, which)) {
+                    ok = true;
+                } else {
+                    if (!on && HeatProgramRunner.isKnownKey(which)) HeatProgramRunner.cancel(which);
+                    ok = CarStatus.get(ctx).writeHvacFlag(which, on);
+                }
+                if ("front_heat".equals(which)) {
+                    lastManualFrontHeatOnMs = on ? System.currentTimeMillis() : 0L;
+                }
                 Bundle b = status(ctx);
                 b.putBoolean("write_ok", ok);
                 return b;
@@ -123,7 +160,13 @@ public class SettingsProvider extends ContentProvider {
                 int level = extras != null && extras.containsKey("level")
                         ? extras.getInt("level")
                         : (n != null ? n : 0);
-                boolean ok = CarStatus.get(ctx).writeWheelHeat(level);
+                boolean ok;
+                if (level > 0 && HeatProgramRunner.startIfEnabled(ctx, "wheel_heat")) {
+                    ok = true;
+                } else {
+                    if (level <= 0) HeatProgramRunner.cancel("wheel_heat");
+                    ok = CarStatus.get(ctx).writeWheelHeat(level);
+                }
                 Bundle b = status(ctx);
                 b.putBoolean("write_ok", ok);
                 return b;
@@ -134,6 +177,9 @@ public class SettingsProvider extends ContentProvider {
                         ? extras.getInt("mode")
                         : (n != null ? n : -1);
                 boolean ok = CarStatus.get(ctx).writeDriveMode(mode);
+                int rawDrive = mode == 0 ? CarMode.DRIVE_ECO
+                        : (mode == 1 ? CarMode.DRIVE_COMFORT : (mode == 2 ? CarMode.DRIVE_SPORT : -1));
+                if (rawDrive > 0) ModeMemory.start(ctx).setDrive(rawDrive);
                 Bundle b = status(ctx);
                 b.putBoolean("write_ok", ok);
                 return b;
@@ -144,6 +190,9 @@ public class SettingsProvider extends ContentProvider {
                         ? extras.getInt("level")
                         : (n != null ? n : -1);
                 boolean ok = CarStatus.get(ctx).writeRegenMode(level);
+                int rawRegen = level == 0 ? CarMode.REGEN_LOW
+                        : (level == 1 ? CarMode.REGEN_MID : (level == 2 ? CarMode.REGEN_HIGH : -1));
+                if (rawRegen > 0) ModeMemory.start(ctx).setRegen(rawRegen);
                 Bundle b = status(ctx);
                 b.putBoolean("write_ok", ok);
                 return b;
@@ -197,6 +246,81 @@ public class SettingsProvider extends ContentProvider {
                 Bundle b = status(ctx);
                 b.putString("trunk_result", res);
                 b.putBoolean("write_ok", "ok".equals(res));
+                return b;
+            }
+            if ("media_cmd".equals(method)) {
+                boolean ok = MediaBridge.execute(ctx, arg);
+                Bundle b = status(ctx);
+                b.putBoolean("write_ok", ok);
+                return b;
+            }
+            if ("trip_reset".equals(method)) {
+                CarStatus.get(ctx).resetDailyTrip();
+                return status(ctx);
+            }
+            if ("device_info".equals(method)) {
+                return CarStatus.get(ctx).readDeviceSnapshot(ctx);
+            }
+            if ("service_mode_enter".equals(method)) {
+                overlayEnsured = false;
+                HeatProgramRunner.cancelAll();
+                StealthMode.enter(ctx);
+                Bundle b = new Bundle();
+                b.putBoolean("ok", true);
+                return b;
+            }
+            if ("heat_prog_get".equals(method)) {
+                return HeatProgramRunner.snapshot(ctx);
+            }
+            if ("heat_prog_set".equals(method)) {
+                String spec = extras != null ? extras.getString("spec", "") : "";
+                HeatProgramRunner.save(ctx, arg, spec);
+                return HeatProgramRunner.snapshot(ctx);
+            }
+            if ("ota_stage".equals(method)) {
+                android.os.ParcelFileDescriptor pfd = extras != null ? extras.getParcelable("pfd") : null;
+                String sha = extras != null ? extras.getString("sha256", "") : "";
+                String msg = Installer.stagePendingApk(ctx, pfd, sha);
+                Bundle b = new Bundle();
+                b.putBoolean("ok", "ok".equals(msg));
+                b.putString("message", msg);
+                return b;
+            }
+            if ("ota_install".equals(method)) {
+                android.os.ParcelFileDescriptor pfd = extras != null ? extras.getParcelable("pfd") : null;
+                String sha = extras != null ? extras.getString("sha256", "") : "";
+                String msg = Installer.installFromFd(ctx, pfd, sha);
+                Bundle b = new Bundle();
+                b.putBoolean("ok", "ok".equals(msg));
+                b.putString("message", msg);
+                return b;
+            }
+            if ("store_install".equals(method)) {
+                android.os.ParcelFileDescriptor pfd = extras != null ? extras.getParcelable("pfd") : null;
+                String sha = extras != null ? extras.getString("sha256", "") : "";
+                String pkg = extras != null ? extras.getString("pkg", "") : "";
+                String msg = Installer.installStoreApkFromFd(ctx, pfd, sha, pkg);
+                Bundle b = new Bundle();
+                b.putBoolean("ok", "ok".equals(msg));
+                b.putString("message", msg);
+                return b;
+            }
+            if ("store_uninstall".equals(method)) {
+                String pkg = extras != null ? extras.getString("pkg", "") : (arg != null ? arg : "");
+                String msg = Installer.uninstallStorePkg(ctx, pkg);
+                Bundle b = new Bundle();
+                b.putBoolean("ok", "ok".equals(msg));
+                b.putString("message", msg);
+                return b;
+            }
+            if ("running_user_apps".equals(method)) {
+                return TaskMonitor.snapshot(ctx);
+            }
+            if ("kill_user_app".equals(method)) {
+                String pkg = extras != null ? extras.getString("pkg", "") : (arg != null ? arg : "");
+                int count = TaskMonitor.kill(ctx, pkg);
+                Bundle b = new Bundle();
+                b.putInt("killed", count);
                 return b;
             }
             if ("speed_sound_set".equals(method) || "custom_sound_set".equals(method)) {
@@ -324,7 +448,14 @@ public class SettingsProvider extends ContentProvider {
                     Integer n = number(t[1]);
                     level = n == null ? -1 : n;
                 }
-                boolean ok = a.applyNow(seat, level);
+                String progKey = "seat_" + seat;
+                boolean ok;
+                if (level > 0 && HeatProgramRunner.isKnownKey(progKey) && HeatProgramRunner.startIfEnabled(ctx, progKey)) {
+                    ok = true;
+                } else {
+                    if (level == 0 && HeatProgramRunner.isKnownKey(progKey)) HeatProgramRunner.cancel(progKey);
+                    ok = a.applyNow(seat, level);
+                }
                 Bundle r = a.snapshot();
                 r.putBoolean("apply_ok", ok);
                 return r;
@@ -348,6 +479,10 @@ public class SettingsProvider extends ContentProvider {
         if ("avas".equals(target)) return "avas_snd_name";
         if ("lock".equals(target)) return "lock_snd_name";
         return "spd_snd_name";
+    }
+
+    static void restoreStockAvasIfNeeded(Context ctx) {
+        setStockAvasModeAsync(ctx, 1);
     }
 
     private static void setStockAvasModeAsync(Context ctx, final int mode) {

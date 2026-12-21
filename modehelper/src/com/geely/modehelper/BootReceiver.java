@@ -50,17 +50,30 @@ public class BootReceiver extends BroadcastReceiver {
         // boot that may not come for days.
         scheduleWatchdog(ctx);
 
-        // Open adb for 5 minutes at boot (to survive reconnects after reboots without
-        // user intervention). WifiGuardReceiver extends this to indefinite on the
-        // trusted network, independent of this window.
-        try {
-            AdbControl.set(ctx.getApplicationContext(), true, 5);
-            Log.i(CarMode.TAG, "adb open for 5 min at boot (longer on the trusted WiFi)");
-        } catch (Throwable t) { Log.w(CarMode.TAG, "boot adb open failed: " + t); }
+        boolean stealth = StealthMode.isActive(ctx);
+        if (!stealth) {
+            // Respect user's persistent Wi-Fi ADB toggle (default ON, no 5-minute auto-off).
+            try {
+                boolean wantAdb = ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE)
+                        .getBoolean("adb_want_on", true);
+                AdbControl.setIndefinite(ctx.getApplicationContext(), wantAdb);
+                Log.i(CarMode.TAG, "boot adb set indefinite: " + wantAdb);
+            } catch (Throwable t) { Log.w(CarMode.TAG, "boot adb sync failed: " + t); }
+        }
 
-        // Start WiFi guard polling.
-        try { WifiGuardReceiver.start(ctx); }
-        catch (Throwable t) { Log.w(CarMode.TAG, "wifiguard start failed: " + t); }
+        // Ensure OverlayService comes back after MY_PACKAGE_REPLACED (unless in Service Mode)
+        if (!stealth) {
+            try {
+                Intent ov = new Intent(ctx, OverlayService.class);
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(ov);
+                else ctx.startService(ov);
+            } catch (Throwable ignored) { }
+        } else {
+            StealthMode.ensureUnlockWatcher(ctx.getApplicationContext());
+        }
+        try {
+            Installer.installPendingIfAny(ctx.getApplicationContext());
+        } catch (Throwable t) { Log.w(CarMode.TAG, "pending ota failed: " + t); }
     }
 
     // ELAPSED_REALTIME_WAKEUP counts the suspended time, and an alarm that came

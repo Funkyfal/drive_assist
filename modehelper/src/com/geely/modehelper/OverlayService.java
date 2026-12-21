@@ -82,9 +82,22 @@ public class OverlayService extends Service {
     private static final int WIFI_PAD_H = 14;
     private static final int WIFI_PAD_V = 10;
 
-    private Piece outside, battery, wifi, cabin, speedBanner;
+    private Piece outside, battery, wifi, cabin, speedBanner, captureBar;
     private TextView outsideText, percentText, cabinText;
     private TextView speedBadgeText, speedMsgText;
+    private TextView capShotBtn, capRecBtn;
+    private volatile boolean capRecording = false;
+    private volatile boolean capTakingShot = false;
+    private volatile long capRecStartMs = 0L;
+    private volatile Process capRecProc = null;
+    private final Runnable capRecTickTask = new Runnable() {
+        @Override public void run() {
+            if (!capRecording || capRecBtn == null) return;
+            long sec = Math.max(0L, (SystemClock.elapsedRealtime() - capRecStartMs) / 1000L);
+            capRecBtn.setText(String.format(java.util.Locale.US, "⏹ %d:%02d", sec / 60L, sec % 60L));
+            ui.postDelayed(this, 500L);
+        }
+    };
     private final SpeedAlertEngine speedEngine = new SpeedAlertEngine();
     private final Runnable hideSpeedBannerTask = this::hideSpeedBanner;
     private MediaPlayer customPlayer;
@@ -92,6 +105,14 @@ public class OverlayService extends Service {
     private MediaPlayer lockPlayer;
     private boolean avasPlaying;
     private int lastDoorLock = -1;
+    private Boolean lastDrvDoorOpen = null;
+    private int lastIgnForFheat = -1;
+    private int lastGearForFheat = -1;
+    private long lastPollForFheatMs = 0L;
+    private long suppressFheatUntilMs = 0L;
+    private long lastFheatOffSentMs = 0L;
+    private String pausedByDoorPkg = "";
+    private long pausedByDoorAtMs = 0L;
     private final Runnable stopAvasTestTask = this::stopAvasLoop;
     private boolean avasTestActive;
     private BroadcastReceiver voiceKeyReceiver;
@@ -150,6 +171,8 @@ public class OverlayService extends Service {
             if (wifi != null) wifi.remove();
             if (cabin != null) cabin.remove();
             if (speedBanner != null) speedBanner.remove();
+            if (captureBar != null) captureBar.remove();
+            stopScreenRecord();
             releasePlayer();
             stopAvasLoop();
             releaseLockPlayer();
@@ -253,6 +276,177 @@ public class OverlayService extends Service {
         sbBox.addView(closeX, new LinearLayout.LayoutParams(44, 44));
 
         speedBanner = new Piece("speed_alert", sbBox, true);
+
+        // Debug capture panel (Screenshot + Screen Record), marked FLAG_SECURE so it is
+        // visible on the physical car screen but automatically excluded from screencap & screenrecord!
+        LinearLayout capBox = new LinearLayout(this);
+        capBox.setOrientation(LinearLayout.HORIZONTAL);
+        capBox.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable capBg = new GradientDrawable();
+        capBg.setColor(0xDD111827);
+        capBg.setCornerRadius(24f);
+        capBg.setStroke(2, 0x5538BDF8);
+        capBox.setBackground(capBg);
+        capBox.setPadding(10, 8, 10, 8);
+
+        capShotBtn = new TextView(this);
+        capShotBtn.setText("📷 Скрин");
+        capShotBtn.setTextColor(0xFFFFFFFF);
+        capShotBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, 20);
+        capShotBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        capShotBtn.setGravity(Gravity.CENTER);
+        capShotBtn.setPadding(16, 10, 16, 10);
+        capShotBtn.setBackground(makeCapBtnBg(0xFF1366F5));
+        capShotBtn.setOnClickListener(v -> triggerDebugScreenshot());
+        capBox.addView(capShotBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        capRecBtn = new TextView(this);
+        capRecBtn.setText("⏺ Видео");
+        capRecBtn.setTextColor(0xFFFFFFFF);
+        capRecBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, 20);
+        capRecBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        capRecBtn.setGravity(Gravity.CENTER);
+        capRecBtn.setPadding(16, 10, 16, 10);
+        capRecBtn.setBackground(makeCapBtnBg(0xFF334155));
+        capRecBtn.setOnClickListener(v -> toggleDebugScreenRecord());
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.leftMargin = 10;
+        capBox.addView(capRecBtn, rlp);
+
+        captureBar = new Piece("debug_cap", capBox, true);
+        captureBar.lp.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+    }
+
+    private static GradientDrawable makeCapBtnBg(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(16f);
+        return d;
+    }
+
+    private File ensureCaptureDir() {
+        File dir = new File("/sdcard/SmartGeely/captures");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private String captureTimestamp() {
+        return new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                .format(new java.util.Date());
+    }
+
+    private void triggerDebugScreenshot() {
+        if (capTakingShot) return;
+        capTakingShot = true;
+        // Belt-and-suspenders on top of FLAG_SECURE: hide panel briefly while taking PNG
+        if (captureBar != null) captureBar.view.setVisibility(View.INVISIBLE);
+        ui.postDelayed(() -> new Thread(() -> {
+            boolean ok = false;
+            File out = new File(ensureCaptureDir(), "shot_" + captureTimestamp() + ".png");
+            try {
+                Process p = new ProcessBuilder("/system/bin/screencap", "-p", out.getAbsolutePath())
+                        .redirectErrorStream(true).start();
+                int rc = p.waitFor();
+                ok = (rc == 0 && out.isFile() && out.length() > 1000);
+                Log.i(TAG, "debug_cap: screenshot rc=" + rc + " file=" + out.getAbsolutePath()
+                        + " bytes=" + (out.isFile() ? out.length() : 0));
+            } catch (Throwable t) {
+                Log.w(TAG, "debug_cap: screenshot failed: " + t);
+            }
+            final boolean finalOk = ok;
+            ui.post(() -> {
+                if (captureBar != null) captureBar.view.setVisibility(View.VISIBLE);
+                if (capShotBtn != null) {
+                    capShotBtn.setText(finalOk ? "✓ Скрин" : "✕ Ошибка");
+                    capShotBtn.setBackground(makeCapBtnBg(finalOk ? 0xFF16A34A : 0xFFDC2626));
+                    ui.postDelayed(() -> {
+                        if (capShotBtn != null) {
+                            capShotBtn.setText("📷 Скрин");
+                            capShotBtn.setBackground(makeCapBtnBg(0xFF1366F5));
+                        }
+                        capTakingShot = false;
+                    }, 1500L);
+                } else {
+                    capTakingShot = false;
+                }
+            });
+        }, "debug-shot").start(), 140L);
+    }
+
+    private void toggleDebugScreenRecord() {
+        if (capRecording) {
+            stopScreenRecord();
+            return;
+        }
+        capRecording = true;
+        capRecStartMs = SystemClock.elapsedRealtime();
+        if (capRecBtn != null) {
+            capRecBtn.setText("⏹ 0:00");
+            capRecBtn.setBackground(makeCapBtnBg(0xFFDC2626));
+        }
+        ui.removeCallbacks(capRecTickTask);
+        ui.postDelayed(capRecTickTask, 500L);
+
+        new Thread(() -> {
+            File out = new File(ensureCaptureDir(), "rec_" + captureTimestamp() + ".mp4");
+            File pidFile = new File(getCacheDir(), "sg_rec.pid");
+            boolean ok = false;
+            try {
+                String cmd = "echo $$ > '" + pidFile.getAbsolutePath()
+                        + "'; exec /system/bin/screenrecord --bit-rate 12000000 --time-limit 180 '"
+                        + out.getAbsolutePath() + "'";
+                Process p = new ProcessBuilder("/system/bin/sh", "-c", cmd)
+                        .redirectErrorStream(true).start();
+                capRecProc = p;
+                Log.i(TAG, "debug_cap: screenrecord started -> " + out.getAbsolutePath());
+                int rc = p.waitFor();
+                ok = out.isFile() && out.length() > 4096;
+                Log.i(TAG, "debug_cap: screenrecord exited rc=" + rc + " bytes=" + (out.isFile() ? out.length() : 0));
+            } catch (Throwable t) {
+                Log.w(TAG, "debug_cap: screenrecord failed: " + t);
+            } finally {
+                capRecProc = null;
+                capRecording = false;
+                try { pidFile.delete(); } catch (Throwable ignored) { }
+            }
+            final boolean finalOk = ok;
+            ui.post(() -> {
+                ui.removeCallbacks(capRecTickTask);
+                if (capRecBtn != null) {
+                    capRecBtn.setText(finalOk ? "✓ Сохранено" : "✕ Ошибка");
+                    capRecBtn.setBackground(makeCapBtnBg(finalOk ? 0xFF16A34A : 0xFFDC2626));
+                    ui.postDelayed(() -> {
+                        if (capRecBtn != null && !capRecording) {
+                            capRecBtn.setText("⏺ Видео");
+                            capRecBtn.setBackground(makeCapBtnBg(0xFF334155));
+                        }
+                    }, 1800L);
+                }
+            });
+        }, "debug-rec").start();
+    }
+
+    private void stopScreenRecord() {
+        if (!capRecording && capRecProc == null) return;
+        new Thread(() -> {
+            try {
+                File pidFile = new File(getCacheDir(), "sg_rec.pid");
+                if (pidFile.isFile()) {
+                    String pid = new String(java.nio.file.Files.readAllBytes(pidFile.toPath())).trim();
+                    if (!pid.isEmpty()) {
+                        // SIGINT lets screenrecord flush and write the MP4 moov atom cleanly
+                        new ProcessBuilder("/system/bin/kill", "-2", pid).start().waitFor();
+                        return;
+                    }
+                }
+                Process p = capRecProc;
+                if (p != null) p.destroy();
+            } catch (Throwable t) {
+                Log.w(TAG, "debug_cap: stopScreenRecord: " + t);
+            }
+        }, "debug-rec-stop").start();
     }
 
     private void showSpeedBanner(int limitKmh, int currentKmh, int soundMode) {
@@ -460,14 +654,20 @@ public class OverlayService extends Service {
             battery.apply(false, 0, 0, 0, 0, 0);
             wifi.apply(false, 0, 0, 0, 0, 0);
             cabin.apply(false, 0, 0, 0, 0, 0);
+            if (captureBar != null) captureBar.apply(false, 0, 0, 0, 0, 0);
             return;
         }
-        if (gear == StatusFormat.GEAR_REVERSE) {
+        boolean showDebugCap = cfg(b, "debug_cap") == 1 && !StealthMode.isActive(this);
+        if (captureBar != null) {
+            captureBar.apply(showDebugCap, Gravity.TOP | Gravity.RIGHT, 18, 128,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        if (gear == StatusFormat.GEAR_REVERSE || isThirdPartyAppInForeground()) {
             outside.apply(false, 0, 0, 0, 0, 0);
             battery.apply(false, 0, 0, 0, 0, 0);
             wifi.apply(false, 0, 0, 0, 0, 0);
             cabin.apply(false, 0, 0, 0, 0, 0);
-            // Still run AVAS / alerts in Reverse!
+            // Still run AVAS / alerts!
             updateAudioAndAlerts(b, gear);
             return;
         }
@@ -477,9 +677,10 @@ public class OverlayService extends Service {
         int cpMode = cfg(b, "cp_mode");
         boolean carPlay = cpMode == 2 || (cpMode == 0 && b.getBoolean("carplay"));
         int darkMode = cfg(b, "dark_mode");
-        boolean serviceDark = (getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        boolean dark = darkMode == 2 || (darkMode == 0 && (b.getBoolean("dark") || serviceDark));
+        int svcUiNight = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        boolean serviceDark = (svcUiNight == Configuration.UI_MODE_NIGHT_YES)
+                || (svcUiNight != Configuration.UI_MODE_NIGHT_NO && b.getBoolean("dark"));
+        boolean dark = darkMode == 2 || (darkMode == 0 && serviceDark);
 
         int tSp = cfg(b, carPlay ? "cp_t_sp" : "t_sp");
         int bSp = cfg(b, carPlay ? "cp_b_sp" : "b_sp");
@@ -495,7 +696,12 @@ public class OverlayService extends Service {
 
         Float soc = boxed(b, "soc");
         String outStr = StatusFormat.temperatureText(boxed(b, "outside"), true);
+        int pctMode = cfg(b, "batt_pct_mode"); // 0=outside, 1=inside, 2=hidden
         String pctStr = StatusFormat.percentText(soc);
+        boolean charging = b.getBoolean("charging", false);
+        float chgKw = b.getFloat("charge_kw", Float.NaN);
+        String kwSuffix = (charging && !Float.isNaN(chgKw) && chgKw >= 0.2f && !carPlay)
+                ? String.format(java.util.Locale.US, "⚡ %.1f кВт", chgKw) : "";
 
         outsideText.setTextSize(TypedValue.COMPLEX_UNIT_PX, tSp);
         outsideText.setGravity(carPlay ? Gravity.CENTER : Gravity.LEFT);
@@ -503,7 +709,23 @@ public class OverlayService extends Service {
 
         setBatteryLayout(carPlay, carPlay ? cpBGap : 8);
         percentText.setTextSize(TypedValue.COMPLEX_UNIT_PX, bSp);
-        percentText.setText(pctStr);
+        if (pctMode == 1 && !carPlay) {
+            // Percentage inside battery icon
+            String rawNum = soc == null ? "" : String.valueOf(Math.round(soc));
+            batteryIcon.setInsideText(rawNum);
+            percentText.setText(kwSuffix);
+            percentText.setVisibility(kwSuffix.isEmpty() ? View.GONE : View.VISIBLE);
+        } else if (pctMode == 2 && !carPlay) {
+            // Percentage hidden
+            batteryIcon.setInsideText("");
+            percentText.setText(kwSuffix);
+            percentText.setVisibility(kwSuffix.isEmpty() ? View.GONE : View.VISIBLE);
+        } else {
+            // Percentage outside battery icon (default)
+            batteryIcon.setInsideText("");
+            percentText.setVisibility(View.VISIBLE);
+            percentText.setText(kwSuffix.isEmpty() ? pctStr : (pctStr + " · " + kwSuffix));
+        }
         batteryIcon.setIconHeight(bIconH);
         batteryIcon.setCharge(StatusFormat.fill(soc), StatusFormat.isLow(soc));
 
@@ -523,23 +745,41 @@ public class OverlayService extends Service {
             boolean showWifi = top && cfg(b, "w_on") == 1;
             wifi.apply(showWifi, Gravity.TOP | Gravity.LEFT, cpX, wifiY, dockW, wrap);
         } else if (cfg(b, "top_center") == 1) {
-            // Centered cluster in the empty middle of the top status bar (never collides with left/right stock icons)
+            // Centered cluster in the empty middle of the top status bar, following user's cfg_top_order (e.g. 123, 213, 321)
             int outW = outsideText.getWidth() > 0 ? outsideText.getWidth() : 82;
-            int battW = batteryBox.getWidth() > 0 ? batteryBox.getWidth() : 118;
+            int battW = batteryBox.getWidth() > 0 ? batteryBox.getWidth() : (pctMode == 0 ? 118 : 68);
             boolean showWifi = top && cfg(b, "w_on") == 1;
             int wifiW = showWifi ? (wSp + WIFI_PAD_H * 2) : 0;
             int gap = 22;
-            int totalW = outW + gap + battW + (showWifi ? (gap + wifiW) : 0);
+
+            int order = cfg(b, "top_order");
+            int[] slots = parseTopOrder(order);
+            int totalW = 0;
+            int visibleCount = 0;
+            for (int id : slots) {
+                int wItem = (id == 1) ? outW : (id == 2 ? battW : (showWifi ? wifiW : 0));
+                if (wItem > 0) {
+                    if (visibleCount > 0) totalW += gap;
+                    totalW += wItem;
+                    visibleCount++;
+                }
+            }
             int screenW = getResources().getDisplayMetrics().widthPixels;
             if (screenW <= 0) screenW = 1920;
-            int startX = (screenW - totalW) / 2;
+            int curX = (screenW - totalW) / 2;
 
-            outside.apply(top, Gravity.TOP | Gravity.LEFT,
-                    startX, cfg(b, "t_y"), wrap, wrap);
-            battery.apply(top, Gravity.TOP | Gravity.LEFT,
-                    startX + outW + gap, cfg(b, "b_y"), wrap, wrap);
-            wifi.apply(showWifi, Gravity.TOP | Gravity.LEFT,
-                    startX + outW + gap + battW + gap - WIFI_PAD_H, cfg(b, "w_y"), wrap, wrap);
+            for (int id : slots) {
+                if (id == 1) {
+                    outside.apply(top, Gravity.TOP | Gravity.LEFT, curX, cfg(b, "t_y"), wrap, wrap);
+                    curX += outW + gap;
+                } else if (id == 2) {
+                    battery.apply(top, Gravity.TOP | Gravity.LEFT, curX, cfg(b, "b_y"), wrap, wrap);
+                    curX += battW + gap;
+                } else if (id == 3) {
+                    wifi.apply(showWifi, Gravity.TOP | Gravity.LEFT, curX - WIFI_PAD_H, cfg(b, "w_y"), wrap, wrap);
+                    if (showWifi) curX += wifiW + gap;
+                }
+            }
         } else {
             outside.apply(top, Gravity.TOP | Gravity.LEFT,
                     cfg(b, "t_x"), cfg(b, "t_y"), wrap, wrap);
@@ -562,7 +802,8 @@ public class OverlayService extends Service {
 
         // Re-apply once after size/text changes so measured heights/widths settle without overlap.
         String layoutSig = carPlay + "|" + tSp + "|" + bSp + "|" + bIconH + "|" + wSp
-                + "|" + cpBGap + "|" + cpGap + "|" + outStr + "|" + pctStr;
+                + "|" + cpBGap + "|" + cpGap + "|" + outStr + "|" + pctStr
+                + "|" + pctMode + "|" + cfg(b, "top_order") + "|" + kwSuffix;
         if (top && (!layoutSig.equals(lastLayoutSig)
                 || outsideText.getHeight() <= 0 || batteryBox.getWidth() <= 0)) {
             lastLayoutSig = layoutSig;
@@ -584,7 +825,48 @@ public class OverlayService extends Service {
         updateAudioAndAlerts(b, gear);
     }
 
+    private final java.util.HashMap<String, Boolean> thirdPartyCache = new java.util.HashMap<>();
+    private long lastFgCheckMs = 0L;
+    private boolean cachedThirdPartyFg = false;
+
+    /**
+     * Returns true when a user-installed third-party app (e.g. SmartTube, Yandex Music, Spotify)
+     * is currently in the foreground, so top bar & bottom climate overlays stay out of its UI.
+     */
+    private boolean isThirdPartyAppInForeground() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastFgCheckMs < 450L) return cachedThirdPartyFg;
+        lastFgCheckMs = now;
+        boolean hide = false;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                java.util.List<android.app.ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
+                if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
+                    String pkg = tasks.get(0).topActivity.getPackageName();
+                    if (pkg != null && !pkg.isEmpty()) {
+                        Boolean cached = thirdPartyCache.get(pkg);
+                        if (cached == null) {
+                            boolean isTp = false;
+                            try {
+                                android.content.pm.ApplicationInfo ai = getPackageManager().getApplicationInfo(pkg, 0);
+                                isTp = StealthMode.isThirdPartyUserApp(ai);
+                            } catch (Throwable ignored) { }
+                            thirdPartyCache.put(pkg, isTp);
+                            cached = isTp;
+                        }
+                        hide = cached;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        cachedThirdPartyFg = hide;
+        return hide;
+    }
+
     private void updateAudioAndAlerts(Bundle b, int gear) {
+        MediaBridge.maintainPlayingAppForeground(getApplicationContext());
+        MediaBridge.syncClusterMedia(getApplicationContext(), voiceKeyCpm);
         // Speed-limit alert check (crossing-triggered + cooldown)
         boolean spdOn = cfg(b, "spd_on") == 1;
         int spdLimit = cfg(b, "spd_kmh");
@@ -621,8 +903,11 @@ public class OverlayService extends Service {
         int doorLock = b.getInt("door_lock", -1);
         int ignition = b.getInt("ignition", -1);
         boolean lockSndOn = cfg(b, "lock_snd_on") == 1 && b.getBoolean("lock_snd_custom", false);
+        int prevDoorLock = lastDoorLock;
         if (doorLock >= 0) {
             if (lastDoorLock == 0 && doorLock == 1) {
+                pausedByDoorPkg = "";
+                pausedByDoorAtMs = 0L;
                 boolean parked = (gear == CarMode.GEAR_PARK || gear < 0);
                 boolean stopped = Float.isNaN(curSpd) || curSpd < 1.0f;
                 boolean outsideLock = parked && stopped && (ignition != 4);
@@ -635,6 +920,75 @@ public class OverlayService extends Service {
             }
             lastDoorLock = doorLock;
         }
+
+        // Auto-pause media when driver door opens, and auto-resume ONLY the exact same package
+        // when the door closes (never falling back to another cached app like Spotify after CarPlay unplug).
+        boolean drvOpen = b.getBoolean("drv_door_open", false);
+        boolean doorPauseEnabled = cfg(b, "door_pause_audio") == 1;
+        if (lastDrvDoorOpen != null && doorPauseEnabled) {
+            if (!lastDrvDoorOpen && drvOpen) {
+                String pkg = MediaBridge.pauseActiveAndReturnPkg(this);
+                pausedByDoorPkg = pkg;
+                pausedByDoorAtMs = pkg.isEmpty() ? 0L : SystemClock.elapsedRealtime();
+            } else if (lastDrvDoorOpen && !drvOpen && !pausedByDoorPkg.isEmpty()) {
+                String pkg = pausedByDoorPkg;
+                long ageMs = SystemClock.elapsedRealtime() - pausedByDoorAtMs;
+                pausedByDoorPkg = "";
+                pausedByDoorAtMs = 0L;
+                if (ageMs >= 0L && ageMs < 5 * 60_000L) {
+                    MediaBridge.resumeExactPackage(this, pkg);
+                }
+            }
+        }
+        // Auto-suppress stock front windshield electric heat (< 5°C auto-on on unlock, driver door open,
+        // brake/ignition READY, or shifting into D/R) while still allowing manual ON afterwards.
+        long nowMono = SystemClock.elapsedRealtime();
+        boolean blockAutoFheat = cfg(b, "block_auto_fheat") == 1;
+        boolean wokeUp = (lastPollForFheatMs == 0L) || (nowMono - lastPollForFheatMs > 10_000L);
+        boolean unlockedNow = (prevDoorLock == 1 && doorLock == 0);
+        boolean drvOpenedNow = drvOpen && (lastDrvDoorOpen == null || !lastDrvDoorOpen);
+        boolean ignReadyNow = (ignition == 4 && lastIgnForFheat != 4);
+        boolean shiftedDriveNow = (gear == CarMode.GEAR_DRIVE || gear == StatusFormat.GEAR_REVERSE)
+                && gear != lastGearForFheat;
+        lastPollForFheatMs = nowMono;
+        lastIgnForFheat = ignition;
+        lastGearForFheat = gear;
+
+        if (blockAutoFheat) {
+            if (wokeUp || unlockedNow || drvOpenedNow || ignReadyNow || shiftedDriveNow) {
+                suppressFheatUntilMs = Math.max(suppressFheatUntilMs, nowMono + 15_000L);
+            }
+            long manualFheatMs = b.getLong("manual_fheat_ms", 0L);
+            if (manualFheatMs > 0L && Math.abs(System.currentTimeMillis() - manualFheatMs) < 15_000L) {
+                suppressFheatUntilMs = 0L;
+            }
+            int frontHeat = b.getInt("hvac_front_heat", -1);
+            if (nowMono <= suppressFheatUntilMs && frontHeat == 1 && (nowMono - lastFheatOffSentMs) >= 1_200L) {
+                lastFheatOffSentMs = nowMono;
+                Log.i(TAG, "auto_fheat: suppressing auto front windshield heat (ign=" + ignition
+                        + " drvOpen=" + drvOpen + ")");
+                new Thread(() -> {
+                    try {
+                        getContentResolver().call(HELPER, "hvac_toggle", "front_heat:0", null);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "auto_fheat: write off failed: " + t);
+                    }
+                }, "fheat-off").start();
+            }
+        } else {
+            suppressFheatUntilMs = 0L;
+        }
+        lastDrvDoorOpen = drvOpen;
+    }
+
+    private static int[] parseTopOrder(int order) {
+        int a = (order / 100) % 10;
+        int b = (order / 10) % 10;
+        int c = order % 10;
+        if (a >= 1 && a <= 3 && b >= 1 && b <= 3 && c >= 1 && c <= 3 && a != b && b != c && a != c) {
+            return new int[] { a, b, c };
+        }
+        return new int[] { 1, 2, 3 };
     }
 
     // ---------------------------------------------------------------- exterior bus6_avas_out audio
@@ -779,6 +1133,10 @@ public class OverlayService extends Service {
     // ---------------------------------------------------------------- steering-wheel voice button
 
     private static final int PROP_MCU_VOICE_KEY = 0x2140a635; // MCU_KEY_CODE_VOICE_CTRL (1=press, 3=release)
+    private static final int PROP_MCU_PLAY_PREV = 0x2140a642; // MCU_KEY_CODE_PLAY_PREVIOUS (557884994)
+    private static final int PROP_MCU_PLAY_NEXT = 0x2140a643; // MCU_KEY_CODE_PLAY_NEXT (557884995)
+    private static final int PROP_MCU_PLAY_PAUSE = 0x2140a644; // MCU_KEY_CODE_PLAY_PAUSE (557884996)
+    private long lastTrackKeyMs = 0L;
 
     private void triggerVoiceAssistant(String source) {
         long now = SystemClock.elapsedRealtime();
@@ -817,22 +1175,66 @@ public class OverlayService extends Service {
                 });
                 voiceKeyCar.connect();
                 for (int i = 0; i < 60 && running && !voiceKeyCar.isConnected(); i++) Thread.sleep(100);
-                if (!running || !voiceKeyCar.isConnected()) return;
+                if (!running || !voiceKeyCar.isConnected()) {
+                    Log.w(TAG, "media_key: Car.createCar did not connect in 6s");
+                    return;
+                }
                 voiceKeyCpm = (CarPropertyManager) voiceKeyCar.getCarManager(Car.PROPERTY_SERVICE);
-                if (voiceKeyCpm == null) return;
-                voiceKeyCpm.registerCallback(new CarPropertyManager.CarPropertyEventCallback() {
+                if (voiceKeyCpm == null) {
+                    Log.w(TAG, "media_key: CarPropertyManager is null");
+                    return;
+                }
+                try {
+                    voiceKeyCpm.registerCallback(new CarPropertyManager.CarPropertyEventCallback() {
+                        @Override public void onChangeEvent(CarPropertyValue value) {
+                            if (value == null || value.getValue() == null) return;
+                            Object v = value.getValue();
+                            int code = (v instanceof Number) ? ((Number) v).intValue() : -1;
+                            Log.i(TAG, "voice_key: VHAL 0x2140a635 value=" + code);
+                            if (code == 1) {
+                                ui.post(() -> triggerVoiceAssistant("vhal"));
+                            }
+                        }
+                        @Override public void onErrorEvent(int propId, int zone) { }
+                    }, PROP_MCU_VOICE_KEY, CarPropertyManager.SENSOR_RATE_ONCHANGE);
+                    Log.i(TAG, "voice_key: VHAL 0x2140a635 callback registered");
+                } catch (Throwable t) {
+                    Log.w(TAG, "voice_key: VHAL 0x2140a635 register failed: " + t);
+                }
+
+                // Steering-wheel Next / Previous / Play-Pause buttons -> route to active third-party player
+                CarPropertyManager.CarPropertyEventCallback trackCb = new CarPropertyManager.CarPropertyEventCallback() {
                     @Override public void onChangeEvent(CarPropertyValue value) {
                         if (value == null || value.getValue() == null) return;
-                        Object v = value.getValue();
-                        int code = (v instanceof Number) ? ((Number) v).intValue() : -1;
-                        Log.i(TAG, "voice_key: VHAL 0x2140a635 value=" + code);
-                        if (code == 1) {
-                            ui.post(() -> triggerVoiceAssistant("vhal"));
+                        int pid = value.getPropertyId();
+                        int code = (value.getValue() instanceof Number) ? ((Number) value.getValue()).intValue() : -1;
+                        Log.i(TAG, "media_key: VHAL 0x" + Integer.toHexString(pid) + " code=" + code);
+                        if (code != 1) return;
+                        long now = SystemClock.elapsedRealtime();
+                        if (now - lastTrackKeyMs < 350L) return;
+                        lastTrackKeyMs = now;
+                        if (pid == PROP_MCU_PLAY_PREV || pid == 0x41020400) {
+                            MediaBridge.handleSteeringTrackKey(getApplicationContext(), "prev");
+                        } else if (pid == PROP_MCU_PLAY_NEXT || pid == 0x41020200) {
+                            MediaBridge.handleSteeringTrackKey(getApplicationContext(), "next");
+                        } else if (pid == PROP_MCU_PLAY_PAUSE) {
+                            MediaBridge.handleSteeringTrackKey(getApplicationContext(), "play_pause");
                         }
                     }
                     @Override public void onErrorEvent(int propId, int zone) { }
-                }, PROP_MCU_VOICE_KEY, CarPropertyManager.SENSOR_RATE_ONCHANGE);
-                Log.i(TAG, "voice_key: VHAL 0x2140a635 callback registered");
+                };
+                int[] trackProps = { PROP_MCU_PLAY_PREV, PROP_MCU_PLAY_NEXT, PROP_MCU_PLAY_PAUSE };
+                for (int tp : trackProps) {
+                    try {
+                        voiceKeyCpm.registerCallback(trackCb, tp, CarPropertyManager.SENSOR_RATE_ONCHANGE);
+                        Log.i(TAG, "media_key: registered VHAL 0x" + Integer.toHexString(tp));
+                    } catch (Throwable t) {
+                        Log.w(TAG, "media_key: register 0x" + Integer.toHexString(tp) + " failed: " + t);
+                    }
+                }
+
+                // Whitelist installed third-party media apps from Android 9 background/Doze restrictions
+                Installer.whitelistThirdPartyBackgroundApps(getApplicationContext());
             } catch (Throwable t) {
                 Log.w(TAG, "voice_key: VHAL register failed: " + t);
             }

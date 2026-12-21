@@ -4,6 +4,7 @@ plugins {
 
 // versionCode: minutes since epoch, so every build can be installed over the last one.
 def vCode = (System.currentTimeMillis() / 1000 / 60) as int
+def vName = project.hasProperty("appVersionName") ? project.property("appVersionName") : new Date().format("yyyy.MM.dd-HHmm")
 
 android {
     namespace "com.geely.assist.app"
@@ -14,7 +15,7 @@ android {
         minSdkVersion 28
         targetSdkVersion 28
         versionCode vCode
-        versionName "0.1"
+        versionName vName
         ndk {
             abiFilters "arm64-v8a"
         }

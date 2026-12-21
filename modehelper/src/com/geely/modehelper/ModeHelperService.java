@@ -45,6 +45,9 @@ public class ModeHelperService extends Service {
         cleanupInstaller();
         if (!running) {
             running = true;
+            if (StealthMode.isActive(this)) {
+                StealthMode.ensureUnlockWatcher(this);
+            }
             WirelessCarplay.registerBtWatcher(this);
             WirelessCarplay.applyDelayedIfEnabled(this);
             poll = new Thread(this::pollLoop, "helper-poll");
@@ -85,6 +88,7 @@ public class ModeHelperService extends Service {
                 if (!car.isReady()) car.connect(getApplicationContext());
                 maybeWatchPower();
                 maybeDexopt();
+                StealthMode.tickFromHelper(getApplicationContext(), car);
             } catch (Throwable t) { Log.w(TAG, "poll: " + t); }
             // Liveness heartbeat for BootReceiver's watchdog (survives process death).
             getSharedPreferences("modehelper", MODE_PRIVATE).edit()

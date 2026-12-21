@@ -60,7 +60,7 @@ public class SeatActivity extends Activity {
         top.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button backBtn = new Button(this);
-        backBtn.setText("Назад");
+        backBtn.setText(Strings.tr("Назад"));
         backBtn.setAllCaps(false);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         backBtn.setTextColor(TEXT);
@@ -130,12 +130,12 @@ public class SeatActivity extends Activity {
 
     private void render(Bundle b) {
         if (b == null) {
-            link.setText("Нет связи с помощником: он установлен и запущен?");
+            link.setText(Strings.tr("Нет связи с помощником: он установлен и запущен?"));
             link.setTextColor(BAD);
             return;
         }
         boolean linked = b.getBoolean("linked");
-        link.setText(linked ? "Связь с машиной есть" : "Машина не отвечает");
+        link.setText(Strings.tr(linked ? "Связь с машиной есть" : "Машина не отвечает"));
         link.setTextColor(linked ? GOOD : BAD);
         updating = true;
         driver.bind(b);
@@ -161,8 +161,8 @@ public class SeatActivity extends Activity {
             root.addView(text(title, 34, TEXT, true));
             root.addView(text(hint, 20, MUTED, false));
 
-            enableSwitch = new Switch(SeatActivity.this);
-            enableSwitch.setText("Включать при посадке");
+            enableSwitch = AppTheme.createSwitch(SeatActivity.this);
+            enableSwitch.setText(Strings.tr("Включать при посадке"));
             enableSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
             enableSwitch.setTextColor(TEXT);
             enableSwitch.setPadding(0, dp(14), 0, dp(10));
@@ -171,8 +171,8 @@ public class SeatActivity extends Activity {
             });
             root.addView(enableSwitch);
 
-            adaptiveSwitch = new Switch(SeatActivity.this);
-            adaptiveSwitch.setText("Адаптивный режим");
+            adaptiveSwitch = AppTheme.createSwitch(SeatActivity.this);
+            adaptiveSwitch.setText(Strings.tr("Адаптивный режим"));
             adaptiveSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
             adaptiveSwitch.setTextColor(TEXT);
             adaptiveSwitch.setPadding(0, dp(6), 0, dp(4));
