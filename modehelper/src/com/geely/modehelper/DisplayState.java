@@ -87,9 +87,12 @@ final class DisplayState {
         }
     }
 
-    private static boolean isOverlayDialogPackage(String pkg) {
-        return "com.android.settings".equals(pkg)
-                || "com.geely.assist.app".equals(pkg);
+    private static boolean isOverlayDialogActivity(ComponentName top) {
+        if (top == null) return false;
+        String pkg = top.getPackageName();
+        String cls = top.getClassName();
+        if ("com.android.settings".equals(pkg)) return true;
+        return "com.geely.assist.app".equals(pkg) && cls != null && cls.endsWith(".WifiActivity");
     }
 
     @SuppressWarnings("deprecation")
@@ -104,8 +107,9 @@ final class DisplayState {
                     if (StatusFormat.isCarPlayPackage(pkg0)) {
                         return new TaskProbe(pkg0, true);
                     }
-                    // Keep CarPlay layout when a floating settings/Wi-Fi dialog opens over CarPlay.
-                    if (isOverlayDialogPackage(pkg0)) {
+                    // Keep CarPlay layout only when a floating settings/Wi-Fi dialog opens over CarPlay
+                    // (NOT when returning home to MainActivity!).
+                    if (isOverlayDialogActivity(top)) {
                         for (int i = 1; i < tasks.size(); i++) {
                             ComponentName under = tasks.get(i).topActivity;
                             String pkg = under != null ? under.getPackageName() : null;

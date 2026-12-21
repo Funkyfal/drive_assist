@@ -45,7 +45,7 @@ final class OverlayConfig {
             "gate_fan", "hvac_area_l", "hvac_area_r", "door_lock_inv",
             "spd_on", "spd_kmh", "spd_cd", "spd_snd",
             "avas_on", "avas_max_kmh", "avas_vol", "lock_snd_on", "lock_vol",
-            "top_center"};
+            "top_center", "door_pause_audio", "top_order", "batt_pct_mode", "debug_cap", "block_auto_fheat"};
     // Measured on the 1920x1080 screen: light bar (240,245,250), dark bar (18,21,26) = 0xFF12151A.
     // Left CarPlay/BT shield icon spans x 36..80; media pill starts around x 1430 (490 from right).
     // CarPlay left dock spans x 12..112 (center 62) with free space y 110..312 below 3G.
@@ -61,7 +61,7 @@ final class OverlayConfig {
             1, 1, 4, 0,
             0, 70, 12, 2,
             0, 30, 80, 0, 90,
-            1};
+            1, 0, 123, 0, 0, 0};
 
     private static OverlayConfig instance;
 

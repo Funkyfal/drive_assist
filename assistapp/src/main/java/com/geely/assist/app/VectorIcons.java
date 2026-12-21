@@ -44,7 +44,16 @@ final class VectorIcons {
         SOUND,
         MIC,
         TRUNK_FRONT,
-        TRUNK_REAR
+        TRUNK_REAR,
+        MUSIC,
+        MEDIA_PREV,
+        MEDIA_PLAY,
+        MEDIA_PAUSE,
+        MEDIA_NEXT,
+        APPS,
+        AUDIO_SOURCE,
+        TRIP,
+        CAMERA
     }
 
     private VectorIcons() { }
@@ -195,6 +204,33 @@ final class VectorIcons {
                     break;
                 case TRUNK_REAR:
                     drawTrunk(c, cx, cy, r, false);
+                    break;
+                case MUSIC:
+                    drawMusicNote(c, cx, cy, r);
+                    break;
+                case MEDIA_PREV:
+                    drawMediaSkip(c, cx, cy, r, false);
+                    break;
+                case MEDIA_NEXT:
+                    drawMediaSkip(c, cx, cy, r, true);
+                    break;
+                case MEDIA_PLAY:
+                    drawMediaPlay(c, cx, cy, r);
+                    break;
+                case MEDIA_PAUSE:
+                    drawMediaPause(c, cx, cy, r);
+                    break;
+                case APPS:
+                    drawAppsGrid(c, cx, cy, r);
+                    break;
+                case AUDIO_SOURCE:
+                    drawAudioSource(c, cx, cy, r);
+                    break;
+                case TRIP:
+                    drawTripRoad(c, cx, cy, r);
+                    break;
+                case CAMERA:
+                    drawCamera(c, cx, cy, r);
                     break;
             }
         }
@@ -641,6 +677,102 @@ final class VectorIcons {
             c.drawLine(cx - r * 0.28f, cy + r * 0.32f, cx + r * 0.28f, cy + r * 0.32f, paint);
             c.drawCircle(cx - r * 0.50f, cy + r * 0.36f, r * 0.19f, paint);
             c.drawCircle(cx + r * 0.50f, cy + r * 0.36f, r * 0.19f, paint);
+        }
+
+        private void drawMusicNote(Canvas c, float cx, float cy, float r) {
+            // Double eighth notes
+            c.drawCircle(cx - r * 0.44f, cy + r * 0.50f, r * 0.22f, paint);
+            c.drawCircle(cx + r * 0.42f, cy + r * 0.36f, r * 0.22f, paint);
+            path.reset();
+            path.moveTo(cx - r * 0.22f, cy + r * 0.50f);
+            path.lineTo(cx - r * 0.22f, cy - r * 0.56f);
+            path.lineTo(cx + r * 0.64f, cy - r * 0.72f);
+            path.lineTo(cx + r * 0.64f, cy + r * 0.36f);
+            c.drawPath(path, paint);
+        }
+
+        private void drawMediaPlay(Canvas c, float cx, float cy, float r) {
+            path.reset();
+            path.moveTo(cx - r * 0.42f, cy - r * 0.64f);
+            path.lineTo(cx + r * 0.64f, cy);
+            path.lineTo(cx - r * 0.42f, cy + r * 0.64f);
+            path.close();
+            c.drawPath(path, fillPaint);
+        }
+
+        private void drawMediaPause(Canvas c, float cx, float cy, float r) {
+            rect.set(cx - r * 0.50f, cy - r * 0.62f, cx - r * 0.14f, cy + r * 0.62f);
+            c.drawRoundRect(rect, r * 0.10f, r * 0.10f, fillPaint);
+            rect.set(cx + r * 0.14f, cy - r * 0.62f, cx + r * 0.50f, cy + r * 0.62f);
+            c.drawRoundRect(rect, r * 0.10f, r * 0.10f, fillPaint);
+        }
+
+        private void drawMediaSkip(Canvas c, float cx, float cy, float r, boolean next) {
+            float dir = next ? 1f : -1f;
+            // Solid triangle pointing right (next) or left (prev)
+            path.reset();
+            path.moveTo(cx - dir * r * 0.58f, cy - r * 0.56f);
+            path.lineTo(cx + dir * r * 0.28f, cy);
+            path.lineTo(cx - dir * r * 0.58f, cy + r * 0.56f);
+            path.close();
+            c.drawPath(path, fillPaint);
+            // Vertical bar on the edge
+            float bx = cx + dir * r * 0.48f;
+            rect.set(bx - r * 0.12f, cy - r * 0.56f, bx + r * 0.12f, cy + r * 0.56f);
+            c.drawRoundRect(rect, r * 0.08f, r * 0.08f, fillPaint);
+        }
+
+        private void drawAppsGrid(Canvas c, float cx, float cy, float r) {
+            // Clean 3x3 rounded squares app drawer icon
+            float step = r * 0.56f;
+            float half = r * 0.17f;
+            float cr = r * 0.08f;
+            for (int row = -1; row <= 1; row++) {
+                for (int col = -1; col <= 1; col++) {
+                    float x = cx + col * step;
+                    float y = cy + row * step;
+                    rect.set(x - half, y - half, x + half, y + half);
+                    c.drawRoundRect(rect, cr, cr, paint);
+                }
+            }
+        }
+
+        private void drawAudioSource(Canvas c, float cx, float cy, float r) {
+            // iPhone-style AirPlay / audio output icon: concentric arcs + bottom triangle
+            float oy = cy - r * 0.08f;
+            for (float rad : new float[]{r * 0.36f, r * 0.72f}) {
+                rect.set(cx - rad, oy - rad, cx + rad, oy + rad);
+                c.drawArc(rect, 145f, 250f, false, paint);
+            }
+            c.drawCircle(cx, oy, r * 0.11f, fillPaint);
+            path.reset();
+            path.moveTo(cx, cy + r * 0.28f);
+            path.lineTo(cx - r * 0.44f, cy + r * 0.80f);
+            path.lineTo(cx + r * 0.44f, cy + r * 0.80f);
+            path.close();
+            c.drawPath(path, fillPaint);
+        }
+
+        private void drawTripRoad(Canvas c, float cx, float cy, float r) {
+            // Perspective highway road with center dashed line
+            c.drawLine(cx - r * 0.72f, cy + r * 0.74f, cx - r * 0.24f, cy - r * 0.74f, paint);
+            c.drawLine(cx + r * 0.72f, cy + r * 0.74f, cx + r * 0.24f, cy - r * 0.74f, paint);
+            c.drawLine(cx, cy - r * 0.62f, cx, cy - r * 0.30f, paint);
+            c.drawLine(cx, cy - r * 0.08f, cx, cy + r * 0.24f, paint);
+            c.drawLine(cx, cy + r * 0.46f, cx, cy + r * 0.74f, paint);
+        }
+
+        private void drawCamera(Canvas c, float cx, float cy, float r) {
+            // Minimalist rear camera body + top hump + lens circle
+            rect.set(cx - r * 0.78f, cy - r * 0.36f, cx + r * 0.78f, cy + r * 0.62f);
+            c.drawRoundRect(rect, r * 0.20f, r * 0.20f, paint);
+            path.reset();
+            path.moveTo(cx - r * 0.36f, cy - r * 0.36f);
+            path.lineTo(cx - r * 0.22f, cy - r * 0.64f);
+            path.lineTo(cx + r * 0.22f, cy - r * 0.64f);
+            path.lineTo(cx + r * 0.36f, cy - r * 0.36f);
+            c.drawPath(path, paint);
+            c.drawCircle(cx, cy + r * 0.13f, r * 0.28f, paint);
         }
     }
 }

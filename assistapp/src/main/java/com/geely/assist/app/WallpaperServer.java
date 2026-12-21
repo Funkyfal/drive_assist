@@ -75,7 +75,7 @@ final class WallpaperServer {
         return ip == null ? null : ("http://" + ip + ":" + PORT);
     }
 
-    private static String findLanIpv4() {
+    static String findLanIpv4() {
         String fallback = null;
         try {
             for (String preferred : new String[] { "wlan0", "ap0", "eth0" }) {

@@ -1,8 +1,11 @@
 package com.geely.assist.app;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -10,6 +13,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -44,9 +48,13 @@ final class DashboardWidgets {
         void onOpenCarPlay();
         void onStartVoice();
         void onOpenTrunk(String which);
+        void onMediaCmd(String cmd);
+        void onOpenMediaSource();
+        void onResetTrip();
         void onOpenWifi();
         void onToggleOverlayTop(boolean on);
         void onOpenStockHome();
+        void onOpenApps();
     }
 
     static final class WidgetDef {
@@ -80,11 +88,14 @@ final class DashboardWidgets {
     private static final int[][] CLOCK_SIZES = {{2, 1}, {3, 1}, {2, 2}, {3, 2}, {4, 2}};
     private static final int[][] MODE_SIZES = {{1, 1}, {2, 1}, {3, 1}, {4, 1}, {2, 2}, {3, 2}, {4, 2}};
     private static final int[][] AIRFLOW_SIZES = {{1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1}, {3, 2}, {4, 2}, {5, 2}};
+    private static final int[][] MEDIA_SIZES = {{2, 1}, {3, 1}, {4, 1}, {2, 2}, {3, 2}, {4, 2}, {5, 2}};
 
     static final WidgetDef[] CATALOG = {
             new WidgetDef("settings", "Настройки", "Открыть настройки (нельзя удалить)", Icon.SETTINGS, 1, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("apps", "Приложения", "Все приложения ГУ и файловый менеджер", Icon.APPS, 1, 1, 1, 1, TILE_SIZES),
             new WidgetDef("stock_home", "Экран Geely", "Перейти на штатный экран Geely", Icon.HOME, 1, 1, 1, 1, TILE_SIZES),
             new WidgetDef("car_status", "Заряд", "Заряд батареи и реальный прогноз пробега", Icon.BATTERY, 4, 2, 2, 2, CARD_SIZES),
+            new WidgetDef("trip", "Суточный пробег", "Пробег и расход за сутки с кнопкой сброса", Icon.TRIP, 3, 2, 2, 1, SPEED_SIZES),
             new WidgetDef("speed", "Скорость", "Текущая скорость автомобиля (км/ч)", Icon.SPEED, 2, 2, 2, 1, SPEED_SIZES),
             new WidgetDef("clock", "Часы", "Текущее время, день недели и дата", Icon.CLOCK, 3, 2, 2, 1, CLOCK_SIZES),
             new WidgetDef("seat_heat", "Подогрев сидений", "Подогрев сидений: уровни 0..3", Icon.SEAT_HEAT, 4, 2, 2, 2, CARD_SIZES),
@@ -98,6 +109,7 @@ final class DashboardWidgets {
             new WidgetDef("drive_mode", "Режим езды", "ECO, Комфорт или Спорт", Icon.DRIVE_SPORT, 3, 1, 1, 1, MODE_SIZES),
             new WidgetDef("regen_mode", "Рекуперация", "Слабая, средняя или сильная рекуперация", Icon.REGEN, 3, 1, 1, 1, MODE_SIZES),
             new WidgetDef("carplay", "CarPlay", "Быстрый переход в Apple CarPlay", Icon.CARPLAY, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("media", "Музыка", "Обложка, трек и управление воспроизведением", Icon.MUSIC, 3, 2, 2, 1, MEDIA_SIZES),
             new WidgetDef("voice", "Голос", "Голосовое управление (офлайн Vosk)", Icon.MIC, 1, 1, 1, 1, TILE_SIZES),
             new WidgetDef("trunk_front", "Перед. багажник", "Открыть передний багажник (в паркинге)", Icon.TRUNK_FRONT, 2, 1, 1, 1, TILE_SIZES),
             new WidgetDef("trunk_rear", "Задн. багажник", "Открыть задний багажник (в паркинге)", Icon.TRUNK_REAR, 2, 1, 1, 1, TILE_SIZES),
@@ -119,8 +131,10 @@ final class DashboardWidgets {
 
     static WidgetHolder create(Context ctx, Placed p, Callbacks cb) {
         if ("settings".equals(p.id)) return new IconActionWidget(ctx, p, Icon.SETTINGS, "Настройки", cb::onOpenSettings);
+        if ("apps".equals(p.id)) return new IconActionWidget(ctx, p, Icon.APPS, "Приложения", cb::onOpenApps);
         if ("stock_home".equals(p.id)) return new IconActionWidget(ctx, p, Icon.HOME, "Geely", cb::onOpenStockHome);
         if ("car_status".equals(p.id)) return new CarStatusWidget(ctx, p.spanX, p.spanY);
+        if ("trip".equals(p.id)) return new TripWidget(ctx, p.spanX, p.spanY, cb);
         if ("speed".equals(p.id)) return new SpeedWidget(ctx, p.spanX, p.spanY);
         if ("clock".equals(p.id)) return new ClockWidget(ctx, p.spanX, p.spanY);
         if ("seat_heat".equals(p.id)) return new SeatHeatWidget(ctx, p.spanX, p.spanY, cb);
@@ -134,6 +148,7 @@ final class DashboardWidgets {
         if ("drive_mode".equals(p.id)) return new DriveModeWidget(ctx, p, cb);
         if ("regen_mode".equals(p.id)) return new RegenModeWidget(ctx, p, cb);
         if ("carplay".equals(p.id)) return new CarPlayWidget(ctx, p, cb);
+        if ("media".equals(p.id)) return new MediaWidget(ctx, p, cb);
         if ("voice".equals(p.id)) return new IconActionWidget(ctx, p, Icon.MIC, "Голос", cb::onStartVoice);
         if ("trunk_front".equals(p.id)) return new TrunkWidget(ctx, p, "front", Icon.TRUNK_FRONT, "Передний", cb);
         if ("trunk_rear".equals(p.id)) return new TrunkWidget(ctx, p, "rear", Icon.TRUNK_REAR, "Багажник", cb);
@@ -159,11 +174,11 @@ final class DashboardWidgets {
             card.setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8));
 
             int iconSizeDp = big ? (showLbl ? 82 : 104) : (showLbl ? 48 : 64);
-            iconView = new IconView(ctx, icon, AppTheme.muted);
+            iconView = new IconView(ctx, icon, AppTheme.text);
             card.addView(iconView, new LinearLayout.LayoutParams(dp(ctx, iconSizeDp), dp(ctx, iconSizeDp)));
 
             if (showLbl) {
-                titleView = label(ctx, caption, big ? 20 : 16, AppTheme.muted, false);
+                titleView = label(ctx, caption, big ? 20 : 16, AppTheme.text, true);
                 titleView.setGravity(Gravity.CENTER);
                 titleView.setPadding(0, dp(ctx, 4), 0, 0);
                 card.addView(titleView);
@@ -186,9 +201,10 @@ final class DashboardWidgets {
 
         CarStatusWidget(Context ctx, int sx, int sy) {
             boolean compact = sx <= 2;
+            boolean transparent = AppTheme.chargeTransparent;
             card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(cardBg(ctx, AppTheme.cardSurface()));
+            card.setBackground(transparent ? null : cardBg(ctx, AppTheme.cardSurface()));
             card.setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 14));
 
             // Header row: battery icon + "Заряд" + charging badge
@@ -199,8 +215,8 @@ final class DashboardWidgets {
             LinearLayout.LayoutParams bip = new LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24));
             bip.rightMargin = dp(ctx, 8);
             hdr.addView(bIcon, bip);
-            hdr.addView(label(ctx, "Заряд", 19, AppTheme.muted, true),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView hdrLbl = label(ctx, "Заряд", 19, transparent ? AppTheme.text : AppTheme.muted, true);
+            hdr.addView(hdrLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             titleBadge = label(ctx, "", 16, AppTheme.good, true);
             hdr.addView(titleBadge);
             card.addView(hdr);
@@ -228,7 +244,7 @@ final class DashboardWidgets {
 
             // Battery progress bar
             FrameLayout barBg = new FrameLayout(ctx);
-            barBg.setBackground(rounded(ctx, AppTheme.subcard, 8));
+            barBg.setBackground(rounded(ctx, transparent ? 0x44000000 : AppTheme.subcard, 8));
             barFill = new View(ctx);
             barFill.setBackground(rounded(ctx, AppTheme.good, 8));
             barBg.addView(barFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -241,8 +257,11 @@ final class DashboardWidgets {
             LinearLayout footer = new LinearLayout(ctx);
             footer.setOrientation(compact ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             int fSp = compact ? 14 : 17;
-            consText = label(ctx, "Расход: -- кВт·ч/100 км", fSp, AppTheme.muted, false);
-            learnText = label(ctx, "", fSp, AppTheme.muted, false);
+            consText = label(ctx, "Расход: -- кВт·ч/100 км", fSp, transparent ? AppTheme.text : AppTheme.muted, false);
+            learnText = label(ctx, "", fSp, transparent ? AppTheme.text : AppTheme.muted, false);
+            if (transparent) {
+                applyFloatingShadow(ctx, hdrLbl, titleBadge, socText, rangeText, consText, learnText);
+            }
             if (compact) {
                 footer.addView(consText);
                 footer.addView(learnText);
@@ -261,10 +280,22 @@ final class DashboardWidgets {
             float socRaw = status.getFloat("soc", Float.NaN);
             Float soc = Float.isNaN(socRaw) ? null : socRaw;
             boolean charging = status.getBoolean("charging", false);
+            float chgKw = status.getFloat("charge_kw", Float.NaN);
             socText.setText(StatusFormat.percentText(soc));
             boolean low = StatusFormat.isLow(soc);
             socText.setTextColor(low ? AppTheme.bad : AppTheme.text);
-            titleBadge.setText(charging ? "⚡ Зарядка" : "");
+            String kwhStr = soc != null ? String.format(Locale.US, "%.1f %s", (soc / 100f) * 39.4f, Strings.tr("кВт·ч")) : "";
+            if (charging && !Float.isNaN(chgKw) && chgKw >= 0.1f) {
+                titleBadge.setText((kwhStr.isEmpty() ? "" : (kwhStr + "  ·  "))
+                        + String.format(Locale.US, "⚡ %.1f кВт", chgKw));
+                titleBadge.setTextColor(AppTheme.good);
+            } else if (charging) {
+                titleBadge.setText((kwhStr.isEmpty() ? "" : (kwhStr + "  ·  ")) + Strings.tr("⚡ Зарядка"));
+                titleBadge.setTextColor(AppTheme.good);
+            } else {
+                titleBadge.setText(kwhStr);
+                titleBadge.setTextColor(AppTheme.muted);
+            }
 
             final float frac = StatusFormat.fill(soc);
             final View parent = (View) barFill.getParent();
@@ -292,23 +323,23 @@ final class DashboardWidgets {
             float weight = status.getFloat("range_weight", 0f);
 
             if (!Float.isNaN(rangeKm) && rangeKm >= 0f) {
-                rangeText.setText("~" + Math.round(rangeKm) + " км");
+                rangeText.setText(Strings.tr("~" + Math.round(rangeKm) + " км"));
                 rangeText.setTextColor(low ? AppTheme.bad : AppTheme.accent);
             } else {
-                rangeText.setText("~-- км");
+                rangeText.setText(Strings.tr("~-- км"));
                 rangeText.setTextColor(AppTheme.muted);
             }
             if (!Float.isNaN(cons) && cons > 0f) {
-                consText.setText(String.format(Locale.US, "%.1f кВт·ч/100 км", cons));
+                consText.setText(String.format(Locale.US, "%.1f %s", cons, Strings.tr("кВт·ч/100 км")));
             } else {
-                consText.setText("Расход: --");
+                consText.setText(Strings.tr("Расход: --"));
             }
             if (weight >= 0.95f) {
-                learnText.setText(String.format(Locale.US, "По поездкам (%.0f км)", winKm));
+                learnText.setText(Strings.tr(String.format(Locale.US, "По поездкам (%.0f км)", winKm)));
             } else if (winKm >= 2f) {
-                learnText.setText(String.format(Locale.US, "Обучение: %.0f км", winKm));
+                learnText.setText(Strings.trainingLabel((int) Math.round(winKm)));
             } else {
-                learnText.setText("По погоде и климату");
+                learnText.setText(Strings.tr("По погоде и климату"));
             }
         }
     }
@@ -400,7 +431,7 @@ final class DashboardWidgets {
             void bind(Bundle b) {
                 Context ctx = root.getContext();
                 int heat = b.getInt(key + "_heat", -1);
-                state.setText(heat > 0 ? ("Ур. " + heat) : "Выкл");
+                state.setText(Strings.levelLabel(heat));
                 state.setTextColor(heat > 0 ? AppTheme.warm : AppTheme.muted);
                 for (int i = 0; i < 4; i++) {
                     boolean active = (heat == i);
@@ -443,7 +474,7 @@ final class DashboardWidgets {
             card.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
 
             int iconSizeDp = big ? (showLbl ? 86 : 112) : (showLbl ? 52 : 70);
-            iconView = new IconView(ctx, icon, AppTheme.muted);
+            iconView = new IconView(ctx, icon, AppTheme.text);
             card.addView(iconView, new LinearLayout.LayoutParams(dp(ctx, iconSizeDp), dp(ctx, iconSizeDp)));
 
             if (showLbl) {
@@ -480,7 +511,7 @@ final class DashboardWidgets {
             card.setBackground(currentOn
                     ? AppTheme.cardDrawable(ctx, activeBg, activeBorder, 18)
                     : cardBg(ctx, AppTheme.cardSurface()));
-            iconView.setTint(currentOn ? activeTint : AppTheme.muted);
+            iconView.setTint(currentOn ? activeTint : AppTheme.text);
             if (titleView != null) {
                 titleView.setTextColor(currentOn ? activeTint : AppTheme.text);
             }
@@ -511,7 +542,7 @@ final class DashboardWidgets {
             card.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
 
             int iconSizeDp = big ? (showLbl ? 86 : 112) : (showLbl ? 52 : 70);
-            iconView = new IconView(ctx, Icon.WHEEL_HEAT, AppTheme.muted);
+            iconView = new IconView(ctx, Icon.WHEEL_HEAT, AppTheme.text);
             card.addView(iconView, new LinearLayout.LayoutParams(dp(ctx, iconSizeDp), dp(ctx, iconSizeDp)));
 
             if (showLbl) {
@@ -537,7 +568,7 @@ final class DashboardWidgets {
             card.setBackground(currentOn
                     ? AppTheme.cardDrawable(ctx, AppTheme.heatActiveBg, AppTheme.heatActiveBorder, 18)
                     : cardBg(ctx, AppTheme.cardSurface()));
-            iconView.setTint(currentOn ? AppTheme.warm : AppTheme.muted);
+            iconView.setTint(currentOn ? AppTheme.warm : AppTheme.text);
             if (titleView != null) {
                 titleView.setTextColor(currentOn ? AppTheme.warm : AppTheme.text);
             }
@@ -658,7 +689,7 @@ final class DashboardWidgets {
                 compactIcon.setIcon(ICONS[idx]);
                 compactIcon.setTint(known ? TINTS[idx] : AppTheme.muted);
                 if (compactLabel != null) {
-                    compactLabel.setText(known ? NAMES[idx] : "Режим");
+                    compactLabel.setText(Strings.tr(known ? NAMES[idx] : "Режим"));
                     compactLabel.setTextColor(known ? TINTS[idx] : AppTheme.muted);
                 }
                 card.setBackground(known
@@ -820,7 +851,7 @@ final class DashboardWidgets {
                     compactBars[i].setBackground(rounded(ctx, lit ? AppTheme.accent : AppTheme.subcard, 3));
                 }
                 if (compactLabel != null) {
-                    compactLabel.setText(known ? NAMES[currentLevel] : "Рекуп.");
+                    compactLabel.setText(Strings.tr(known ? NAMES[currentLevel] : "Рекуп."));
                     compactLabel.setTextColor(known ? AppTheme.accent : AppTheme.muted);
                 }
                 return;
@@ -958,7 +989,7 @@ final class DashboardWidgets {
                 compactIcon.setIcon(ICONS[idx]);
                 compactIcon.setTint(known ? AppTheme.accent : AppTheme.muted);
                 if (compactLabel != null) {
-                    compactLabel.setText(known ? NAMES[idx] : "Поток");
+                    compactLabel.setText(Strings.tr(known ? NAMES[idx] : "Поток"));
                     compactLabel.setTextColor(known ? AppTheme.accent : AppTheme.muted);
                 }
                 return;
@@ -1017,6 +1048,146 @@ final class DashboardWidgets {
             iconView.setTint(cp ? AppTheme.good : AppTheme.accent);
             if (titleView != null) {
                 titleView.setTextColor(cp ? AppTheme.good : AppTheme.accent);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- music / media player
+
+    private static final class MediaWidget implements WidgetHolder {
+        final LinearLayout card;
+        final ImageView coverImg;
+        final IconView fallbackIcon;
+        final TextView titleTv, artistTv;
+        final IconView playIcon;
+        String lastArtSig = "";
+        Bitmap artBmp;
+
+        MediaWidget(Context ctx, Placed p, Callbacks cb) {
+            boolean flat = (p.spanY == 1);
+
+            card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(cardBg(ctx, AppTheme.cardSurface()));
+            card.setPadding(dp(ctx, flat ? 10 : 14), dp(ctx, flat ? 8 : 12), dp(ctx, flat ? 10 : 14), dp(ctx, flat ? 8 : 12));
+
+            // Top row: cover art + track info
+            LinearLayout top = new LinearLayout(ctx);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            int artSize = dp(ctx, flat ? 48 : (p.spanX >= 4 ? 86 : 72));
+            FrameLayout artBox = new FrameLayout(ctx);
+            artBox.setBackground(rounded(ctx, AppTheme.subcard, 12));
+            fallbackIcon = new IconView(ctx, Icon.MUSIC, AppTheme.muted);
+            FrameLayout.LayoutParams fip = new FrameLayout.LayoutParams(artSize / 2, artSize / 2, Gravity.CENTER);
+            artBox.addView(fallbackIcon, fip);
+            coverImg = new ImageView(ctx);
+            coverImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            coverImg.setVisibility(View.GONE);
+            artBox.addView(coverImg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            LinearLayout.LayoutParams abp = new LinearLayout.LayoutParams(artSize, artSize);
+            abp.rightMargin = dp(ctx, 12);
+            top.addView(artBox, abp);
+
+            LinearLayout info = new LinearLayout(ctx);
+            info.setOrientation(LinearLayout.VERTICAL);
+            titleTv = label(ctx, "Нет воспроизведения", flat ? 16 : 22, AppTheme.text, true);
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            artistTv = label(ctx, "—", flat ? 13 : 17, AppTheme.muted, false);
+            artistTv.setSingleLine(true);
+            artistTv.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(titleTv);
+            info.addView(artistTv);
+            top.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // iPhone-style circular audio source button (BT / USB / Radio)
+            int srcSz = dp(ctx, flat ? 34 : 42);
+            FrameLayout srcBtn = new FrameLayout(ctx);
+            srcBtn.setBackground(rounded(ctx, AppTheme.subcard, 999));
+            IconView srcIv = new IconView(ctx, Icon.AUDIO_SOURCE, AppTheme.accent);
+            int srcIconSz = dp(ctx, flat ? 18 : 22);
+            srcBtn.addView(srcIv, new FrameLayout.LayoutParams(srcIconSz, srcIconSz, Gravity.CENTER));
+            srcBtn.setOnClickListener(v -> cb.onOpenMediaSource());
+            LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(srcSz, srcSz);
+            sbp.leftMargin = dp(ctx, 8);
+            top.addView(srcBtn, sbp);
+
+            if (flat) {
+                card.addView(top);
+            } else {
+                card.addView(top, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            }
+
+            // Bottom row: clean monochrome vector controls (prev, play/pause, next)
+            LinearLayout controls = new LinearLayout(ctx);
+            controls.setOrientation(LinearLayout.HORIZONTAL);
+            controls.setGravity(Gravity.CENTER);
+            int btnH = dp(ctx, flat ? 38 : 52);
+            int iconDp = flat ? 20 : 26;
+
+            addMediaIconBtn(ctx, controls, Icon.MEDIA_PREV, iconDp, AppTheme.subcard, AppTheme.text, false,
+                    v -> cb.onMediaCmd("prev"));
+            playIcon = addMediaIconBtn(ctx, controls, Icon.MEDIA_PLAY, iconDp + 2, AppTheme.GEELY_BLUE,
+                    android.graphics.Color.WHITE, true, v -> cb.onMediaCmd("play_pause"));
+            addMediaIconBtn(ctx, controls, Icon.MEDIA_NEXT, iconDp, AppTheme.subcard, AppTheme.text, true,
+                    v -> cb.onMediaCmd("next"));
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, btnH);
+            clp.topMargin = dp(ctx, flat ? 6 : 10);
+            card.addView(controls, clp);
+        }
+
+        private static IconView addMediaIconBtn(Context ctx, LinearLayout row, Icon icon, int iconDp,
+                                                int bg, int fg, boolean leftGap, View.OnClickListener click) {
+            FrameLayout box = new FrameLayout(ctx);
+            box.setBackground(rounded(ctx, bg, 12));
+            box.setOnClickListener(click);
+            IconView iv = new IconView(ctx, icon, fg);
+            box.addView(iv, new FrameLayout.LayoutParams(dp(ctx, iconDp), dp(ctx, iconDp), Gravity.CENTER));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (leftGap) lp.leftMargin = dp(ctx, 8);
+            row.addView(box, lp);
+            return iv;
+        }
+
+        @Override public View root() { return card; }
+
+        @Override public void bind(Bundle status, Bundle seat) {
+            if (status == null) return;
+            boolean has = status.getBoolean("media_has_session", false);
+            boolean playing = status.getBoolean("media_playing", false);
+            String title = status.getString("media_title", "");
+            String artist = status.getString("media_artist", "");
+
+            titleTv.setText(!title.isEmpty() ? title : Strings.tr(has ? "Музыка" : "Нет воспроизведения"));
+            artistTv.setText(!artist.isEmpty() ? artist : Strings.tr(playing ? "Воспроизведение" : "Пауза"));
+            playIcon.setIcon(playing ? Icon.MEDIA_PAUSE : Icon.MEDIA_PLAY);
+
+            byte[] art = status.getByteArray("media_art");
+            String sig = title + "|" + artist + "|" + (art != null ? art.length : 0);
+            if (!sig.equals(lastArtSig)) {
+                lastArtSig = sig;
+                if (artBmp != null && !artBmp.isRecycled()) {
+                    coverImg.setImageDrawable(null);
+                    artBmp.recycle();
+                    artBmp = null;
+                }
+                if (art != null && art.length > 0) {
+                    artBmp = BitmapFactory.decodeByteArray(art, 0, art.length);
+                }
+                if (artBmp != null) {
+                    coverImg.setImageBitmap(artBmp);
+                    coverImg.setVisibility(View.VISIBLE);
+                    fallbackIcon.setVisibility(View.GONE);
+                } else {
+                    coverImg.setVisibility(View.GONE);
+                    fallbackIcon.setVisibility(View.VISIBLE);
+                }
             }
         }
     }
@@ -1089,11 +1260,11 @@ final class DashboardWidgets {
             card.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
 
             int iconSizeDp = big ? (showLbl ? 86 : 112) : (showLbl ? 52 : 70);
-            iconView = new IconView(ctx, Icon.LOCK_CLOSED, AppTheme.muted);
+            iconView = new IconView(ctx, Icon.LOCK_CLOSED, AppTheme.text);
             card.addView(iconView, new LinearLayout.LayoutParams(dp(ctx, iconSizeDp), dp(ctx, iconSizeDp)));
 
             if (showLbl) {
-                titleView = label(ctx, "Двери", big ? 22 : 17, AppTheme.muted, true);
+                titleView = label(ctx, "Двери", big ? 22 : 17, AppTheme.text, true);
                 titleView.setGravity(Gravity.CENTER);
                 titleView.setPadding(0, dp(ctx, 6), 0, 0);
                 card.addView(titleView);
@@ -1114,16 +1285,16 @@ final class DashboardWidgets {
                 iconView.setTint(locked ? AppTheme.accent : AppTheme.good);
                 card.setBackground(cardBg(ctx, locked ? AppTheme.accentSoftBg : AppTheme.goodBg));
                 if (titleView != null) {
-                    titleView.setText(locked ? "Закрыты" : "Открыты");
+                    titleView.setText(Strings.tr(locked ? "Закрыты" : "Открыты"));
                     titleView.setTextColor(locked ? AppTheme.accent : AppTheme.good);
                 }
             } else {
                 iconView.setIcon(Icon.LOCK_CLOSED);
-                iconView.setTint(AppTheme.muted);
+                iconView.setTint(AppTheme.text);
                 card.setBackground(cardBg(ctx, AppTheme.cardSurface()));
                 if (titleView != null) {
-                    titleView.setText("Двери");
-                    titleView.setTextColor(AppTheme.muted);
+                    titleView.setText(Strings.tr("Двери"));
+                    titleView.setTextColor(AppTheme.text);
                 }
             }
         }
@@ -1179,13 +1350,109 @@ final class DashboardWidgets {
             boolean wifiOn = status.getBoolean("wifi_enabled");
             boolean wifiConn = status.getBoolean("wifi_connected");
             String ssid = status.getString("wifi_ssid", "");
-            wifiBtn.setText(!wifiOn ? "Wi-Fi: выкл"
-                    : (wifiConn && !ssid.isEmpty() ? "Wi-Fi: " + ssid : "Wi-Fi: не подкл."));
+            wifiBtn.setText(!wifiOn ? Strings.tr("Wi-Fi: выкл")
+                    : (wifiConn && !ssid.isEmpty() ? "Wi-Fi: " + ssid : Strings.tr("Wi-Fi: не подкл.")));
 
             boolean topOn = status.getInt("cfg_top_on", 1) == 1;
             card.setTag(topOn);
-            overlayBtn.setText("Шторка: " + (topOn ? "вкл" : "выкл"));
+            overlayBtn.setText(Strings.tr("Шторка: ") + Strings.tr(topOn ? "вкл" : "выкл"));
             overlayBtn.setBackground(rounded(ctx, topOn ? AppTheme.goodBg : AppTheme.subcard, 12));
+        }
+    }
+
+    // ---------------------------------------------------------------- speed
+
+    private static final class TripWidget implements WidgetHolder {
+        final LinearLayout card;
+        final TextView kmText, subText, odoText;
+
+        TripWidget(Context ctx, int sx, int sy, Callbacks cb) {
+            boolean flat = sy == 1;
+            card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(cardBg(ctx, AppTheme.cardSurface()));
+            card.setPadding(dp(ctx, 16), dp(ctx, flat ? 8 : 14), dp(ctx, 16), dp(ctx, flat ? 8 : 14));
+
+            if (flat) {
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                IconView iv = new IconView(ctx, Icon.TRIP, AppTheme.accent);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24));
+                ilp.rightMargin = dp(ctx, 8);
+                row.addView(iv, ilp);
+                kmText = label(ctx, "-- км", 32, AppTheme.text, true);
+                row.addView(kmText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                Button rst = actionButton(ctx, "↺", AppTheme.subcard, AppTheme.muted, v -> cb.onResetTrip());
+                rst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                rst.setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0);
+                row.addView(rst, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 36)));
+                card.addView(row);
+                subText = null;
+                odoText = null;
+            } else {
+                LinearLayout hdr = new LinearLayout(ctx);
+                hdr.setOrientation(LinearLayout.HORIZONTAL);
+                hdr.setGravity(Gravity.CENTER_VERTICAL);
+                IconView iv = new IconView(ctx, Icon.TRIP, AppTheme.accent);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 22));
+                ilp.rightMargin = dp(ctx, 8);
+                hdr.addView(iv, ilp);
+                hdr.addView(label(ctx, "За сутки", 19, AppTheme.muted, true),
+                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                Button rst = actionButton(ctx, "Сброс", AppTheme.subcard, AppTheme.muted, v -> cb.onResetTrip());
+                rst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                rst.setPadding(dp(ctx, 12), 0, dp(ctx, 12), 0);
+                hdr.addView(rst, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 32)));
+                card.addView(hdr);
+
+                kmText = label(ctx, "-- км", sx >= 3 ? 54 : 40, AppTheme.text, true);
+                kmText.setIncludeFontPadding(false);
+                kmText.setPadding(0, dp(ctx, 8), 0, dp(ctx, 6));
+                card.addView(kmText);
+
+                subText = label(ctx, "Потрачено: -- кВт·ч", 16, AppTheme.accent, false);
+                card.addView(subText);
+
+                odoText = label(ctx, "Одометр: -- км", 15, AppTheme.muted, false);
+                odoText.setPadding(0, dp(ctx, 2), 0, 0);
+                card.addView(odoText);
+            }
+        }
+
+        @Override public View root() { return card; }
+
+        @Override public void bind(Bundle status, Bundle seat) {
+            if (status == null) return;
+            float dailyKm = status.getFloat("daily_km", Float.NaN);
+            float dailyKwh = status.getFloat("daily_kwh", Float.NaN);
+            double odo = status.getDouble("odometer", Double.NaN);
+
+            if (!Float.isNaN(dailyKm) && dailyKm >= 0f) {
+                kmText.setText(Strings.tr(String.format(Locale.US, "%.1f км", dailyKm)));
+            } else {
+                kmText.setText(Strings.tr("-- км"));
+            }
+            if (subText != null) {
+                if (!Float.isNaN(dailyKwh) && dailyKwh >= 0f) {
+                    if (!Float.isNaN(dailyKm) && dailyKm >= 1.0f && dailyKwh > 0.05f) {
+                        float avg = (dailyKwh / dailyKm) * 100f;
+                        subText.setText(Strings.tr(String.format(Locale.US, "%.1f кВт·ч  ·  %.1f /100км", dailyKwh, avg)));
+                    } else {
+                        subText.setText(Strings.tr(String.format(Locale.US, "Потрачено: %.1f кВт·ч", dailyKwh)));
+                    }
+                } else {
+                    subText.setText(Strings.tr("Потрачено: -- кВт·ч"));
+                }
+            }
+            if (odoText != null) {
+                if (!Double.isNaN(odo) && odo > 0) {
+                    odoText.setText(Strings.tr(String.format(Locale.US, "Одометр: %.0f км", odo)));
+                } else {
+                    odoText.setText(Strings.tr("Одометр: -- км"));
+                }
+            }
         }
     }
 
@@ -1197,10 +1464,11 @@ final class DashboardWidgets {
 
         SpeedWidget(Context ctx, int sx, int sy) {
             boolean flat = sy == 1;
+            boolean transparent = AppTheme.speedTransparent;
             card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setGravity(Gravity.CENTER);
-            card.setBackground(cardBg(ctx, AppTheme.cardSurface()));
+            card.setBackground(transparent ? null : cardBg(ctx, AppTheme.cardSurface()));
             card.setPadding(dp(ctx, 16), dp(ctx, flat ? 8 : 14), dp(ctx, 16), dp(ctx, flat ? 8 : 14));
 
             if (flat) {
@@ -1208,18 +1476,19 @@ final class DashboardWidgets {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
                 valueText = label(ctx, "--", 44, AppTheme.text, true);
-                unitText = label(ctx, " км/ч", 18, AppTheme.muted, false);
+                unitText = label(ctx, " км/ч", 18, transparent ? AppTheme.text : AppTheme.muted, false);
                 unitText.setPadding(dp(ctx, 4), dp(ctx, 12), 0, 0);
                 row.addView(valueText);
                 row.addView(unitText);
                 card.addView(row);
                 gearBadge = null;
+                if (transparent) applyFloatingShadow(ctx, valueText, unitText);
             } else {
                 LinearLayout top = new LinearLayout(ctx);
                 top.setOrientation(LinearLayout.HORIZONTAL);
                 top.setGravity(Gravity.CENTER_VERTICAL);
-                top.addView(label(ctx, "Скорость", 20, AppTheme.muted, false),
-                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView spdLbl = label(ctx, "Скорость", 20, transparent ? AppTheme.text : AppTheme.muted, false);
+                top.addView(spdLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 gearBadge = label(ctx, "—", 20, AppTheme.accent, true);
                 top.addView(gearBadge);
                 card.addView(top, new LinearLayout.LayoutParams(
@@ -1230,11 +1499,12 @@ final class DashboardWidgets {
                 center.setGravity(Gravity.CENTER);
                 valueText = label(ctx, "--", sx >= 3 ? 88 : 68, AppTheme.text, true);
                 valueText.setIncludeFontPadding(false);
-                unitText = label(ctx, "км/ч", 20, AppTheme.muted, false);
+                unitText = label(ctx, "км/ч", 20, transparent ? AppTheme.text : AppTheme.muted, false);
                 center.addView(valueText);
                 center.addView(unitText);
                 card.addView(center, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                if (transparent) applyFloatingShadow(ctx, spdLbl, gearBadge, valueText, unitText);
             }
         }
 
@@ -1249,9 +1519,7 @@ final class DashboardWidgets {
             } else {
                 int kmh = Math.max(0, Math.round(spd));
                 valueText.setText(String.valueOf(kmh));
-                if (kmh >= 110) valueText.setTextColor(AppTheme.bad);
-                else if (kmh >= 80) valueText.setTextColor(AppTheme.warm);
-                else valueText.setTextColor(AppTheme.text);
+                valueText.setTextColor(AppTheme.text);
             }
             if (gearBadge != null) {
                 int gear = status.getInt("gear", -1);
@@ -1275,42 +1543,51 @@ final class DashboardWidgets {
 
         ClockWidget(Context ctx, int sx, int sy) {
             boolean flat = sy == 1;
+            boolean transparent = AppTheme.clockTransparent;
             showSec = AppTheme.showClockSeconds;
             card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setGravity(Gravity.CENTER);
-            card.setBackground(cardBg(ctx, AppTheme.cardSurface()));
+            card.setBackground(transparent ? null : cardBg(ctx, AppTheme.cardSurface()));
             card.setPadding(dp(ctx, 14), dp(ctx, flat ? 8 : 14), dp(ctx, 14), dp(ctx, flat ? 8 : 14));
 
-            int timeSp;
+            int baseSp;
             if (showSec) {
-                timeSp = flat ? (sx >= 3 ? 42 : 30) : (sx >= 4 ? 74 : (sx >= 3 ? 60 : 38));
+                baseSp = flat ? (sx >= 3 ? 44 : 32) : (sx >= 4 ? 86 : (sx >= 3 ? 66 : 42));
             } else {
-                timeSp = flat ? (sx >= 3 ? 50 : 38) : (sx >= 4 ? 92 : (sx >= 3 ? 76 : 52));
+                baseSp = flat ? (sx >= 3 ? 54 : 40) : (sx >= 4 ? 108 : (sx >= 3 ? 84 : 56));
             }
-            timeText = label(ctx, showSec ? "00:00:00" : "00:00", timeSp, AppTheme.text, true);
+            int maxSp = Math.max(22, Math.min(200, Math.round(baseSp * (AppTheme.clockScalePct / 100f))));
+            timeText = label(ctx, showSec ? "00:00:00" : "00:00", maxSp, AppTheme.text, true);
             timeText.setGravity(Gravity.CENTER);
             timeText.setIncludeFontPadding(false);
-            timeText.setSingleLine(true);
+            timeText.setMaxLines(1);
+            // Auto-size uniformly down to 16sp so large clock scales fill big widgets
+            // while small widgets NEVER clip or wrap awkwardly.
+            timeText.setAutoSizeTextTypeUniformWithConfiguration(16, maxSp, 2, TypedValue.COMPLEX_UNIT_SP);
             // Tabular lining numerals keep every digit identical width so seconds never jitter
             timeText.setFontFeatureSettings("tnum");
-            card.addView(timeText);
+            card.addView(timeText, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-            dateText = label(ctx, "", flat ? 16 : 22, AppTheme.muted, false);
+            dateText = label(ctx, "", flat ? 16 : 22, transparent ? AppTheme.text : AppTheme.muted, false);
             dateText.setGravity(Gravity.CENTER);
-            dateText.setPadding(0, dp(ctx, flat ? 2 : 8), 0, 0);
+            dateText.setSingleLine(true);
+            dateText.setPadding(0, dp(ctx, flat ? 2 : 6), 0, 0);
             card.addView(dateText);
+            if (transparent) applyFloatingShadow(ctx, timeText, dateText);
             updateNow();
         }
 
         private void updateNow() {
             Date now = new Date();
             timeText.setText((showSec ? timeSecFmt : timeMinFmt).format(now));
-            String d = dateFmt.format(now);
-            if (d.length() > 1) {
-                d = Character.toUpperCase(d.charAt(0)) + d.substring(1);
-            }
-            dateText.setText(d);
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.setTime(now);
+            String wd = Strings.weekdayShort(cal.get(java.util.Calendar.DAY_OF_WEEK));
+            int day = cal.get(java.util.Calendar.DAY_OF_MONTH);
+            String mo = Strings.monthGenitive(cal.get(java.util.Calendar.MONTH));
+            dateText.setText(wd + ", " + day + " " + mo);
         }
 
         @Override public View root() { return card; }
@@ -1322,8 +1599,16 @@ final class DashboardWidgets {
 
     // ---------------------------------------------------------------- helpers
 
-    static GradientDrawable cardBg(Context ctx, int bgColor) {
-        return AppTheme.cardDrawable(ctx, bgColor, 18);
+    static void applyFloatingShadow(Context ctx, TextView... views) {
+        float r = dp(ctx, 6);
+        float dy = dp(ctx, 2);
+        for (TextView tv : views) {
+            if (tv != null) tv.setShadowLayer(r, 0f, dy, 0xCC000000);
+        }
+    }
+
+    static android.graphics.drawable.Drawable cardBg(Context ctx, int bgColor) {
+        return AppTheme.frostedCard(ctx, bgColor, AppTheme.effectiveCardBorder(), 18);
     }
 
     static LinearLayout widgetCard(Context ctx, String title, String tag) {
@@ -1350,7 +1635,7 @@ final class DashboardWidgets {
 
     static TextView label(Context ctx, String s, int sp, int color, boolean bold) {
         TextView t = new TextView(ctx);
-        t.setText(s);
+        t.setText(Strings.tr(s));
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
         t.setTypeface(AppTheme.font(bold));
@@ -1359,7 +1644,7 @@ final class DashboardWidgets {
 
     static Button actionButton(Context ctx, String text, int bg, int fg, View.OnClickListener click) {
         Button b = new Button(ctx);
-        b.setText(text);
+        b.setText(Strings.tr(text));
         b.setAllCaps(false);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         b.setTextColor(fg);
@@ -1367,6 +1652,7 @@ final class DashboardWidgets {
         b.setBackground(rounded(ctx, bg, 12));
         b.setPadding(dp(ctx, 18), 0, dp(ctx, 18), 0);
         b.setOnClickListener(click);
+        AppTheme.attachPressScale(b, 1.055f);
         return b;
     }
 

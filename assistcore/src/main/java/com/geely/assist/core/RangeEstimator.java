@@ -119,7 +119,13 @@ public final class RangeEstimator {
             return;
         }
         double dKwh = capacityKwh * (anchorSoc - socPct) / 100.0;
-        double kw = Math.abs(dKwh) / (dt / 3_600_000.0);
+        // SoC is quantized (0.1%..1% steps) and polled every ~0.4-1s; dividing a single 0.1-1%
+        // step by 0.4s yields 350-3500 kW and would falsely drop every real energy step!
+        // Floor dt to 30s for the recalibration-jump check so normal 0.1%..1% SoC steps
+        // at 0.4-1s polling pass (<= 48 kW) while genuine multi-percent BMS jumps (>= 3.5%)
+        // are still rejected (> 150 kW).
+        double effHours = Math.max(dt, 30_000L) / 3_600_000.0;
+        double kw = Math.abs(dKwh) / effHours;
         boolean stalled = false;
         if (dKm > 0) {
             stillSinceMs = -1L;

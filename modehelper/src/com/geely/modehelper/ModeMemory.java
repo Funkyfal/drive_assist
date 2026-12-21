@@ -132,7 +132,7 @@ final class ModeMemory {
 
     /** Learning from what the driver picks in the car's own screens. */
     synchronized void setLearning(boolean on) {
-        prefs.edit().putBoolean("learn", on).apply();
+        prefs.edit().putBoolean("learn", on).commit();
         drive.policy.setLearning(on);
         regen.policy.setLearning(on);
         EventLog.i("modes: learning " + (on ? "ON" : "OFF"));
@@ -247,15 +247,15 @@ final class ModeMemory {
             this.isDrive = isDrive;
             this.policy = new ModePolicy(allowed);
             this.policy.load(prefs.contains(key) ? prefs.getInt(key, 0) : null);
-            this.policy.setLearning(prefs.getBoolean("learn", false));
+            this.policy.setLearning(prefs.getBoolean("learn", true));
         }
 
         String name(Integer v) { return isDrive ? driveName(v) : regenName(v); }
 
         void persist() {
             Integer s = policy.saved();
-            if (s == null) prefs.edit().remove(key).apply();
-            else prefs.edit().putInt(key, s).apply();
+            if (s == null) prefs.edit().remove(key).commit();
+            else prefs.edit().putInt(key, s).commit();
         }
 
         void observe(Integer carVal, boolean parked, long now) {

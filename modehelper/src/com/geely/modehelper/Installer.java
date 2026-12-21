@@ -42,8 +42,8 @@ public class Installer {
     // install to compare against.
     private static final java.util.Set<String> ALLOWED_PKGS =
         new java.util.HashSet<>(java.util.Arrays.asList(
-            "com.geely.drivemem", "com.geely.modehelper", "com.geely.installer"));
-    private static final int MAX_BYTES = 40 * 1024 * 1024;   // an apk, not a disk image
+            "com.geely.drivemem", "com.geely.assist.app", "com.geely.modehelper", "com.geely.installer"));
+    private static final int MAX_BYTES = 250 * 1024 * 1024;   // support large media APKs (Spotify/Yandex/SmartTube)
 
     // Serialize installations: retained MQTT commands trigger multiple broadcasts.
     // Without this flag, concurrent downloads could race on the same cache file.
@@ -58,6 +58,124 @@ public class Installer {
         new Thread(() -> {
             try { run(ctx, url); } finally { BUSY.set(false); }
         }, "installer").start();
+    }
+
+    /**
+     * Installs an APK streamed from a ParcelFileDescriptor (SELinux-safe across Binder),
+     * verifying optional SHA-256 and platform signature match before committing.
+     * Returns "ok" on commit, or a human-readable error message.
+     */
+    public static String installFromFd(Context ctx, android.os.ParcelFileDescriptor pfd, String expectedSha256) {
+        if (pfd == null) return "Нет файла APK";
+        if (!BUSY.compareAndSet(false, true)) return "Установка уже выполняется";
+        File apk = null;
+        try {
+            apk = new File(ctx.getCacheDir(), "ota-" + System.currentTimeMillis() + ".apk");
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            long total = 0;
+            try (InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd);
+                 OutputStream out = new FileOutputStream(apk)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_BYTES) return "Файл слишком большой";
+                    out.write(buf, 0, n);
+                    md.update(buf, 0, n);
+                }
+                out.flush();
+            }
+            if (total <= 0) return "Пустой APK";
+            if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
+                StringBuilder hex = new StringBuilder(64);
+                for (byte b : md.digest()) hex.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
+                if (!hex.toString().equalsIgnoreCase(expectedSha256.trim())) {
+                    return "Ошибка SHA-256 (файл повреждён)";
+                }
+            }
+            String targetPkg = verify(ctx, apk);
+            if (targetPkg == null) return "APK не прошёл проверку подписи или уже установлена эта версия";
+            commit(ctx, apk, targetPkg);
+            return "ok";
+        } catch (Throwable t) {
+            Log.e(TAG, "installFromFd failed: " + t, t);
+            return "Ошибка установки: " + t.getMessage();
+        } finally {
+            if (apk != null && apk.exists()) apk.delete();
+            BUSY.set(false);
+        }
+    }
+
+    private static File pendingFile(Context ctx) {
+        return new File(ctx.getFilesDir(), "pending_ota_assistapp.apk");
+    }
+
+    /**
+     * Stages assistapp.apk inside modehelper's persistent filesDir BEFORE modehelper
+     * replaces itself. When MY_PACKAGE_REPLACED fires in BootReceiver, installPendingIfAny()
+     * automatically finishes installing assistapp.apk in the same single OTA pass.
+     */
+    public static String stagePendingApk(Context ctx, android.os.ParcelFileDescriptor pfd, String expectedSha256) {
+        if (pfd == null) return "Нет файла APK";
+        File dst = pendingFile(ctx);
+        File tmp = new File(ctx.getFilesDir(), "pending_ota_tmp.apk");
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            long total = 0;
+            try (InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd);
+                 OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_BYTES) { tmp.delete(); return "Файл слишком большой"; }
+                    out.write(buf, 0, n);
+                    md.update(buf, 0, n);
+                }
+                out.flush();
+            }
+            if (total <= 0) { tmp.delete(); return "Пустой APK"; }
+            if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
+                StringBuilder hex = new StringBuilder(64);
+                for (byte b : md.digest()) hex.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
+                if (!hex.toString().equalsIgnoreCase(expectedSha256.trim())) {
+                    tmp.delete();
+                    return "Ошибка SHA-256 (файл повреждён)";
+                }
+            }
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) { tmp.delete(); return "Не удалось сохранить APK"; }
+            Log.i(TAG, "install: staged pending APK (" + (total / 1024) + " KB) -> " + dst.getAbsolutePath());
+            return "ok";
+        } catch (Throwable t) {
+            if (tmp.exists()) tmp.delete();
+            Log.e(TAG, "stagePendingApk failed: " + t, t);
+            return "Ошибка сохранения: " + t.getMessage();
+        }
+    }
+
+    /** Called from BootReceiver on MY_PACKAGE_REPLACED to finish a two-APK OTA update. */
+    public static void installPendingIfAny(Context ctx) {
+        final File pending = pendingFile(ctx);
+        if (!pending.isFile() || pending.length() <= 0) return;
+        if (!BUSY.compareAndSet(false, true)) return;
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            try {
+                // Brief settle so PackageManager finishes bookkeeping after modehelper replace
+                Thread.sleep(1500L);
+                String targetPkg = verify(app, pending);
+                if (targetPkg != null) {
+                    Log.i(TAG, "install: auto-committing staged OTA for " + targetPkg);
+                    commit(app, pending, targetPkg);
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "installPendingIfAny failed: " + t, t);
+            } finally {
+                if (pending.exists()) pending.delete();
+                BUSY.set(false);
+            }
+        }, "ota-pending").start();
     }
 
     private static void run(Context ctx, String url) {
@@ -195,6 +313,130 @@ public class Installer {
             IntentSender sender = pending.getIntentSender();
             Log.i(TAG, "install: committing session " + id);
             s.commit(sender);
+        }
+    }
+
+    /**
+     * Installs a third-party App Store APK streamed from a ParcelFileDescriptor.
+     * Verifies SHA-256 and refuses to overwrite core system/platform packages.
+     */
+    public static String installStoreApkFromFd(Context ctx, android.os.ParcelFileDescriptor pfd,
+                                               String expectedSha256, String expectedPkg) {
+        if (pfd == null) return "Нет файла APK";
+        if (!BUSY.compareAndSet(false, true)) return "Установка уже выполняется";
+        File apk = null;
+        try {
+            apk = new File(ctx.getCacheDir(), "store-" + System.currentTimeMillis() + ".apk");
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            long total = 0;
+            try (InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd);
+                 OutputStream out = new FileOutputStream(apk)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_BYTES) return "Файл слишком большой (>250 МБ)";
+                    out.write(buf, 0, n);
+                    md.update(buf, 0, n);
+                }
+                out.flush();
+            }
+            if (total <= 0) return "Пустой APK";
+            if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
+                StringBuilder hex = new StringBuilder(64);
+                for (byte b : md.digest()) hex.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
+                if (!hex.toString().equalsIgnoreCase(expectedSha256.trim())) {
+                    return "Ошибка SHA-256 (файл повреждён)";
+                }
+            }
+            PackageManager pm = ctx.getPackageManager();
+            PackageInfo got = pm.getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            if (got == null || got.packageName == null || got.packageName.isEmpty()) {
+                return "Повреждённый APK-файл";
+            }
+            String pkg = got.packageName;
+            if (isProtectedPkg(pkg)) {
+                return "Нельзя устанавливать системный пакет: " + pkg;
+            }
+            if (expectedPkg != null && !expectedPkg.trim().isEmpty() && !expectedPkg.trim().equals(pkg)) {
+                Log.w(TAG, "store_install: APK pkg=" + pkg + " differs from catalog expected=" + expectedPkg);
+            }
+            commit(ctx, apk, pkg);
+            return "ok";
+        } catch (Throwable t) {
+            Log.e(TAG, "installStoreApkFromFd failed: " + t, t);
+            return "Ошибка установки: " + t.getMessage();
+        } finally {
+            if (apk != null && apk.exists()) apk.delete();
+            BUSY.set(false);
+        }
+    }
+
+    public static String uninstallStorePkg(Context ctx, String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return "Пустое имя пакета";
+        pkg = pkg.trim();
+        if (isProtectedPkg(pkg)) return "Нельзя удалять системный пакет";
+        try {
+            android.content.pm.ApplicationInfo ai = ctx.getPackageManager().getApplicationInfo(pkg, 0);
+            if ((ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
+                return "Нельзя удалять предустановленное системное приложение";
+            }
+        } catch (Throwable ignored) { }
+        uninstall(ctx, pkg);
+        return "ok";
+    }
+
+    private static boolean isProtectedPkg(String pkg) {
+        return pkg.equals("android")
+                || pkg.startsWith("com.android.")
+                || pkg.startsWith("com.flyme.")
+                || pkg.startsWith("com.geely.")
+                || pkg.startsWith("com.ecarx.");
+    }
+
+    /**
+     * Adds installed third-party apps (e.g. Spotify, Yandex Music, SmartTube) to Android's
+     * power-save whitelist & allows background execution so music doesn't stop after ~1 minute.
+     */
+    public static void whitelistThirdPartyBackgroundApps(Context ctx) {
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            java.util.List<android.content.pm.ApplicationInfo> apps = pm.getInstalledApplications(0);
+            Object idleSvc = null;
+            java.lang.reflect.Method addWhitelist = null;
+            try {
+                Class<?> sm = Class.forName("android.os.ServiceManager");
+                android.os.IBinder b = (android.os.IBinder) sm.getMethod("getService", String.class).invoke(null, "deviceidle");
+                if (b != null) {
+                    Class<?> stub = Class.forName("android.os.IDeviceIdleController$Stub");
+                    idleSvc = stub.getMethod("asInterface", android.os.IBinder.class).invoke(null, b);
+                    addWhitelist = idleSvc.getClass().getMethod("addPowerSaveWhitelistApp", String.class);
+                }
+            } catch (Throwable ignored) { }
+
+            android.app.AppOpsManager aom = (android.app.AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+            java.lang.reflect.Method setMode = null;
+            try {
+                setMode = android.app.AppOpsManager.class.getMethod("setMode", int.class, int.class, String.class, int.class);
+            } catch (Throwable ignored) { }
+
+            int count = 0;
+            for (android.content.pm.ApplicationInfo ai : apps) {
+                if (!StealthMode.isThirdPartyUserApp(ai)) continue;
+                String pkg = ai.packageName;
+                if (idleSvc != null && addWhitelist != null) {
+                    try { addWhitelist.invoke(idleSvc, pkg); } catch (Throwable ignored) { }
+                }
+                if (aom != null && setMode != null) {
+                    // OP_RUN_IN_BACKGROUND = 63, OP_RUN_ANY_IN_BACKGROUND = 70 in Android 9 (API 28)
+                    try { setMode.invoke(aom, 63, ai.uid, pkg, android.app.AppOpsManager.MODE_ALLOWED); } catch (Throwable ignored) { }
+                    try { setMode.invoke(aom, 70, ai.uid, pkg, android.app.AppOpsManager.MODE_ALLOWED); } catch (Throwable ignored) { }
+                }
+                count++;
+            }
+            if (count > 0) Log.i(TAG, "bg_whitelist: allowed background execution for " + count + " third-party apps");
+        } catch (Throwable t) {
+            Log.w(TAG, "bg_whitelist failed: " + t);
         }
     }
 

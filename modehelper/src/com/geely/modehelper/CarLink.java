@@ -107,6 +107,16 @@ final class CarLink {
         }
     }
 
+    String readString(int prop, int area) {
+        CarPropertyManager m = cpm;
+        if (m == null) return null;
+        try {
+            android.car.hardware.CarPropertyValue<String> v = m.getProperty(String.class, prop, area);
+            if (v != null && v.getValue() != null) return v.getValue().trim();
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
     boolean writeBool(int prop, int area, boolean value) {
         CarPropertyManager m = cpm;
         if (m == null) return false;

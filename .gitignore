@@ -102,3 +102,6 @@ window-*/
 *.log
 
 assistapp/*.apk
+
+# Local release upload credentials (never commit)
+.release.env
