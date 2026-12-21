@@ -284,6 +284,8 @@ public class MainActivity extends Activity implements Callbacks {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(22), dp(14), dp(22), dp(10));
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
 
         // Floating edit-mode top toolbar (hidden in normal mode — zero header clutter!)
         editTopBar = buildEditTopBar();
@@ -294,6 +296,8 @@ public class MainActivity extends Activity implements Callbacks {
         root.addView(editTopBar, etp);
 
         gridArea = new GridCanvas(this);
+        gridArea.setClipChildren(false);
+        gridArea.setClipToPadding(false);
         gridArea.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((r - l) != (or - ol) || (b - t) != (ob - ot)) layoutWidgets();
         });
@@ -1415,8 +1419,8 @@ public class MainActivity extends Activity implements Callbacks {
                     ? createSystemWidgetHolder(p)
                     : DashboardWidgets.create(this, p, this);
             if (holder == null) continue;
-            if (!p.id.startsWith("sysw_")) {
-                AppTheme.attachPressScale(holder.root(), 1.038f);
+            if (!p.id.startsWith("sysw_") && holder.root().isClickable()) {
+                AppTheme.attachPressScale(holder.root(), 1.045f);
             }
             FrameLayout slot = wrapSlot(p, holder.root());
             activeWidgets.add(holder);
@@ -1432,6 +1436,8 @@ public class MainActivity extends Activity implements Callbacks {
 
     private FrameLayout wrapSlot(Placed p, View content) {
         FrameLayout slot = new FrameLayout(this);
+        slot.setClipChildren(false);
+        slot.setClipToPadding(false);
         slot.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 

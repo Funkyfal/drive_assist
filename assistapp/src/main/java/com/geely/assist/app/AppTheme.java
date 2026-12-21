@@ -681,14 +681,24 @@ final class AppTheme {
     static void attachPressScale(View v, float upScale) {
         if (v == null) return;
         v.setOnTouchListener((view, ev) -> {
+            if (!view.isClickable() || !view.isEnabled()) return false;
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) {
+                // Allow the scaled button/widget to expand cleanly beyond its cell bounds without clipping
+                android.view.ViewParent p = view.getParent();
+                for (int depth = 0; depth < 3 && p instanceof android.view.ViewGroup; depth++) {
+                    android.view.ViewGroup vg = (android.view.ViewGroup) p;
+                    vg.setClipChildren(false);
+                    vg.setClipToPadding(false);
+                    p = vg.getParent();
+                }
                 view.animate().cancel();
+                view.setTranslationZ(dp(view.getContext(), 6));
                 view.animate().scaleX(upScale).scaleY(upScale)
                         .setDuration(110L).setInterpolator(PRESS_DOWN_INTERP).start();
             } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                 view.animate().cancel();
-                view.animate().scaleX(1f).scaleY(1f)
+                view.animate().scaleX(1f).scaleY(1f).translationZ(0f)
                         .setDuration(190L).setInterpolator(PRESS_UP_INTERP).start();
             }
             return false; // never consume click/long-press/drag events
