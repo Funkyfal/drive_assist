@@ -78,6 +78,7 @@ final class CarStatus {
     private final SharedPreferences rangePrefs;
     private final RangeEstimator rangeEst = new RangeEstimator(39.4, 50.0);
     private long lastRangeSaveMs;
+    private int lastWiperServiceSet = -1;
     private Bundle cache;
     private long cachedAt;
 
@@ -171,8 +172,24 @@ final class CarStatus {
                 else if (rm == CarMode.REGEN_MID) regenMode = 1;
                 else if (rm == CarMode.REGEN_HIGH) regenMode = 2;
             }
+            boolean inPark = (gear == CarMode.GEAR_PARK) && (speed == null || Float.isNaN(speed) || speed < 1.0f);
+            if (!inPark && lastWiperServiceSet == 1) {
+                lastWiperServiceSet = 0;
+            }
             Integer ws = link.readInt(PROP_WIPER_SERVICE, 0);
-            if (ws != null) wiperService = (ws == 1) ? 1 : 0;
+            if (ws != null) {
+                if (ws == 1) {
+                    wiperService = 1;
+                    lastWiperServiceSet = 1;
+                } else if (ws == 2) {
+                    wiperService = 0;
+                    lastWiperServiceSet = 0;
+                } else {
+                    wiperService = (lastWiperServiceSet == 1 && inPark) ? 1 : 0;
+                }
+            } else {
+                wiperService = (lastWiperServiceSet == 1 && inPark) ? 1 : 0;
+            }
             Integer hs = link.readInt(PROP_HOOD_STATUS, 0);
             if (hs != null) {
                 hoodOpen = (hs == 1) ? 1 : 0;
@@ -452,13 +469,27 @@ final class CarStatus {
         if ((gear != null && gear != CarMode.GEAR_PARK) || (spd != null && spd >= 1.0f)) {
             return "not_parked";
         }
-        int target = on ? 1 : 0;
-        boolean ok = link.writeInt(PROP_WIPER_SERVICE, 0, target);
-        if (!on && !ok) {
+        Integer before = link.readInt(PROP_WIPER_SERVICE, 0);
+        boolean ok;
+        if (on) {
+            ok = link.writeInt(PROP_WIPER_SERVICE, 0, 1);
+        } else {
+            // Geely VHAL switches (like MMI_WASH_HEAT) use 1=ON, 2=OFF (0 is often ignored).
             ok = link.writeInt(PROP_WIPER_SERVICE, 0, 2);
+            try { Thread.sleep(80); } catch (InterruptedException ignored) { }
+            Integer after2 = link.readInt(PROP_WIPER_SERVICE, 0);
+            if (!ok || (after2 != null && after2 == 1)) {
+                boolean ok0 = link.writeInt(PROP_WIPER_SERVICE, 0, 0);
+                ok = ok || ok0;
+            }
         }
-        android.util.Log.i(CarMode.TAG, "wiper_service: write on=" + on + " -> ok=" + ok);
-        if (ok) cache = null;
+        Integer after = link.readInt(PROP_WIPER_SERVICE, 0);
+        android.util.Log.i(CarMode.TAG, "wiper_service: write on=" + on
+                + " before=" + before + " after=" + after + " -> ok=" + ok);
+        if (ok) {
+            lastWiperServiceSet = on ? 1 : 0;
+            cache = null;
+        }
         return ok ? "ok" : "write_failed";
     }
 
