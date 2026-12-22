@@ -48,6 +48,7 @@ final class DashboardWidgets {
         void onOpenCarPlay();
         void onStartVoice();
         void onOpenTrunk(String which);
+        void onToggleWiperService(boolean on);
         void onMediaCmd(String cmd);
         void onOpenMediaSource();
         void onResetTrip();
@@ -122,6 +123,7 @@ final class DashboardWidgets {
             new WidgetDef("regen_mode", "Рекуперация", "Слабая, средняя или сильная рекуперация", CAT_VEHICLE, Icon.REGEN, 3, 1, 1, 1, MODE_SIZES),
             new WidgetDef("trunk_front", "Перед. багажник", "Открыть передний багажник (в паркинге)", CAT_VEHICLE, Icon.TRUNK_FRONT, 2, 1, 1, 1, TILE_SIZES),
             new WidgetDef("trunk_rear", "Задн. багажник", "Открыть задний багажник (в паркинге)", CAT_VEHICLE, Icon.TRUNK_REAR, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("wiper_service", "Дворники", "Сервисный режим стеклоочистителей (в паркинге)", CAT_VEHICLE, Icon.WIPER, 2, 1, 1, 1, TILE_SIZES),
             new WidgetDef("door_lock", "Замок", "Статус замков дверей (только чтение)", CAT_VEHICLE, Icon.LOCK_CLOSED, 2, 1, 1, 1, TILE_SIZES),
             // Мультимедиа и голос
             new WidgetDef("media", "Музыка", "Обложка, трек и управление воспроизведением", CAT_MEDIA, Icon.MUSIC, 3, 2, 2, 1, MEDIA_SIZES),
@@ -169,6 +171,7 @@ final class DashboardWidgets {
         if ("voice".equals(p.id)) return new IconActionWidget(ctx, p, Icon.MIC, "Голос", cb::onStartVoice);
         if ("trunk_front".equals(p.id)) return new TrunkWidget(ctx, p, "front", Icon.TRUNK_FRONT, "Передний", cb);
         if ("trunk_rear".equals(p.id)) return new TrunkWidget(ctx, p, "rear", Icon.TRUNK_REAR, "Багажник", cb);
+        if ("wiper_service".equals(p.id)) return new WiperServiceWidget(ctx, p, cb);
         if ("door_lock".equals(p.id)) return new DoorLockWidget(ctx, p);
         return null;
     }
@@ -1255,6 +1258,55 @@ final class DashboardWidgets {
             iconView.setTint(open ? AppTheme.warm : AppTheme.text);
             if (titleView != null) {
                 titleView.setTextColor(open ? AppTheme.warm : AppTheme.text);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- wiper service mode (in Park)
+
+    private static final class WiperServiceWidget implements WidgetHolder {
+        final LinearLayout card;
+        final IconView iconView;
+        final TextView titleView;
+        boolean active;
+
+        WiperServiceWidget(Context ctx, Placed p, Callbacks cb) {
+            boolean big = p.spanY >= 2;
+            boolean showLbl = AppTheme.showTileLabels;
+
+            card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER);
+            card.setBackground(cardBg(ctx, AppTheme.cardSurface()));
+            card.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
+
+            int iconSizeDp = big ? (showLbl ? 86 : 112) : (showLbl ? 52 : 70);
+            iconView = new IconView(ctx, Icon.WIPER, AppTheme.text);
+            card.addView(iconView, new LinearLayout.LayoutParams(dp(ctx, iconSizeDp), dp(ctx, iconSizeDp)));
+
+            if (showLbl) {
+                titleView = label(ctx, "Дворники", big ? 21 : 16, AppTheme.text, true);
+                titleView.setGravity(Gravity.CENTER);
+                titleView.setPadding(0, dp(ctx, 6), 0, 0);
+                card.addView(titleView);
+            } else {
+                titleView = null;
+            }
+            card.setOnClickListener(v -> cb.onToggleWiperService(!active));
+        }
+
+        @Override public View root() { return card; }
+
+        @Override public void bind(Bundle status, Bundle seat) {
+            if (status == null) return;
+            Context ctx = card.getContext();
+            active = status.getInt("wiper_service", 0) == 1;
+            card.setBackground(active
+                    ? AppTheme.cardDrawable(ctx, AppTheme.accentSoftBg, AppTheme.accent, 18)
+                    : cardBg(ctx, AppTheme.cardSurface()));
+            iconView.setTint(active ? AppTheme.accent : AppTheme.text);
+            if (titleView != null) {
+                titleView.setTextColor(active ? AppTheme.accent : AppTheme.text);
             }
         }
     }

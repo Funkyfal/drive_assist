@@ -719,6 +719,34 @@ public class MainActivity extends Activity implements Callbacks {
         }
     }
 
+    @Override public void onToggleWiperService(boolean on) {
+        if (editMode) return;
+        io.execute(() -> {
+            Bundle st = null;
+            try {
+                Bundle ex = new Bundle();
+                ex.putBoolean("on", on);
+                st = getContentResolver().call(HELPER, "wiper_service", on ? "1" : "0", ex);
+            } catch (Throwable ignored) { }
+            Bundle fSt = st;
+            ui.post(() -> {
+                if (fSt != null) {
+                    String res = fSt.getString("wiper_result", "");
+                    if ("not_parked".equals(res)) {
+                        android.widget.Toast.makeText(this,
+                                Strings.tr("Сервисный режим дворников доступен только в паркинге (P)"),
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    } else if ("ok".equals(res)) {
+                        android.widget.Toast.makeText(this,
+                                Strings.tr(on ? "Дворники переведены в сервисный режим" : "Дворники возвращены в обычное положение"),
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    render(fSt, null);
+                }
+            });
+        });
+    }
+
     @Override public void onOpenTrunk(String which) {
         if (editMode) return;
         io.execute(() -> {

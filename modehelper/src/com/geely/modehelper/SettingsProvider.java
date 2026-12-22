@@ -240,6 +240,16 @@ public class SettingsProvider extends ContentProvider {
                 b.putBoolean("write_ok", ok);
                 return b;
             }
+            if ("wiper_service".equals(method)) {
+                boolean on = extras != null && extras.containsKey("on")
+                        ? extras.getBoolean("on")
+                        : ("1".equals(arg) || "on".equalsIgnoreCase(arg) || "true".equalsIgnoreCase(arg));
+                String res = CarStatus.get(ctx).writeWiperService(on);
+                Bundle b = status(ctx);
+                b.putString("wiper_result", res);
+                b.putBoolean("write_ok", "ok".equals(res));
+                return b;
+            }
             if ("trunk_open".equals(method)) {
                 String which = (arg != null && !arg.isEmpty()) ? arg : "rear";
                 String res = CarStatus.get(ctx).openTrunk(which);

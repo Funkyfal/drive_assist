@@ -49,6 +49,8 @@ final class CarStatus {
     static final int AREA_HOOD = 0x10000000;
     static final int AREA_REAR_TRUNK = 0x20000000;
     static final int PROP_HOOD_STATUS = 0x2140801e;
+    /** Front wiper maintenance / service position (0x2140a80e FRONT_WIPER_MAINTAN_CYCLE, INT32, area 0). */
+    static final int PROP_WIPER_SERVICE = 0x2140a80e;
     /** Ignition state (557875211: 4 = ON/READY when driver is inside, 3 = standby/exited). */
     static final int PROP_IGNITION_GEELY = 557875211;
     static final int PROP_IGNITION = 289408009;
@@ -101,7 +103,7 @@ final class CarStatus {
         int gear = -1, fan = -1, fanDir = -1, ignition = -1;
         int hvacPower = -1, hvacAc = -1, hvacDefrost = -1, hvacRearDefrost = -1, hvacFrontHeat = -1, doorLock = -1;
         int wheelHeat = -1, acSwHeat = -1;
-        int driveMode = -1, regenMode = -1;
+        int driveMode = -1, regenMode = -1, wiperService = -1;
         int hoodOpen = -1, trunkOpen = -1;
         boolean doorLockAvail = false;
         if (ok) {
@@ -169,6 +171,8 @@ final class CarStatus {
                 else if (rm == CarMode.REGEN_MID) regenMode = 1;
                 else if (rm == CarMode.REGEN_HIGH) regenMode = 2;
             }
+            Integer ws = link.readInt(PROP_WIPER_SERVICE, 0);
+            if (ws != null) wiperService = (ws == 1) ? 1 : 0;
             Integer hs = link.readInt(PROP_HOOD_STATUS, 0);
             if (hs != null) {
                 hoodOpen = (hs == 1) ? 1 : 0;
@@ -240,6 +244,7 @@ final class CarStatus {
         b.putInt("ac_swheat", acSwHeat);
         b.putInt("drive_mode", driveMode);
         b.putInt("regen_mode", regenMode);
+        b.putInt("wiper_service", wiperService);
         b.putInt("hood_open", hoodOpen);
         b.putInt("trunk_open", trunkOpen);
         b.putInt("door_lock", doorLock);
@@ -437,6 +442,24 @@ final class CarStatus {
         }
         if (ok) cache = null;
         return ok;
+    }
+
+    /** Moves front wipers to service/maintenance position (only when parked & stationary). */
+    synchronized String writeWiperService(boolean on) {
+        if (!link.ensure()) return "no_car";
+        Integer gear = link.readInt(PROP_GEAR, 0);
+        Float spd = link.readFloat(PROP_SPEED, 0);
+        if ((gear != null && gear != CarMode.GEAR_PARK) || (spd != null && spd >= 1.0f)) {
+            return "not_parked";
+        }
+        int target = on ? 1 : 0;
+        boolean ok = link.writeInt(PROP_WIPER_SERVICE, 0, target);
+        if (!on && !ok) {
+            ok = link.writeInt(PROP_WIPER_SERVICE, 0, 2);
+        }
+        android.util.Log.i(CarMode.TAG, "wiper_service: write on=" + on + " -> ok=" + ok);
+        if (ok) cache = null;
+        return ok ? "ok" : "write_failed";
     }
 
     /** mode: 0=ECO, 1=Comfort, 2=Sport. */

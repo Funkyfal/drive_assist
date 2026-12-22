@@ -53,7 +53,8 @@ final class VectorIcons {
         APPS,
         AUDIO_SOURCE,
         TRIP,
-        CAMERA
+        CAMERA,
+        WIPER
     }
 
     private VectorIcons() { }
@@ -231,6 +232,9 @@ final class VectorIcons {
                     break;
                 case CAMERA:
                     drawCamera(c, cx, cy, r);
+                    break;
+                case WIPER:
+                    drawWiper(c, cx, cy, r);
                     break;
             }
         }
@@ -773,6 +777,18 @@ final class VectorIcons {
             path.lineTo(cx + r * 0.36f, cy - r * 0.36f);
             c.drawPath(path, paint);
             c.drawCircle(cx, cy + r * 0.13f, r * 0.28f, paint);
+        }
+
+        private void drawWiper(Canvas c, float cx, float cy, float r) {
+            // Windshield arc + upright service-position wiper blade + pivot dot
+            rect.set(cx - r * 0.86f, cy - r * 0.62f, cx + r * 0.86f, cy + r * 1.10f);
+            c.drawArc(rect, 210f, 120f, false, paint);
+            c.drawLine(cx - r * 0.74f, cy - r * 0.19f, cx - r * 0.42f, cy + r * 0.56f, paint);
+            c.drawLine(cx + r * 0.74f, cy - r * 0.19f, cx + r * 0.42f, cy + r * 0.56f, paint);
+            c.drawLine(cx - r * 0.42f, cy + r * 0.56f, cx + r * 0.42f, cy + r * 0.56f, paint);
+            // Upright wiper arm (service position)
+            c.drawLine(cx, cy + r * 0.56f, cx + r * 0.28f, cy - r * 0.46f, paint);
+            c.drawCircle(cx, cy + r * 0.56f, r * 0.10f, fillPaint);
         }
     }
 }
