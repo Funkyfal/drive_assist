@@ -61,6 +61,7 @@ final class DashboardWidgets {
         final String id;
         final String title;
         final String desc;
+        final String category;
         final Icon icon;
         final int defaultSpanX;
         final int defaultSpanY;
@@ -68,11 +69,12 @@ final class DashboardWidgets {
         final int minSpanY;
         final int[][] sizes;
 
-        WidgetDef(String id, String title, String desc, Icon icon, int defaultSpanX, int defaultSpanY,
+        WidgetDef(String id, String title, String desc, String category, Icon icon, int defaultSpanX, int defaultSpanY,
                   int minSpanX, int minSpanY, int[][] sizes) {
             this.id = id;
             this.title = title;
             this.desc = desc;
+            this.category = category;
             this.icon = icon;
             this.defaultSpanX = defaultSpanX;
             this.defaultSpanY = defaultSpanY;
@@ -90,30 +92,45 @@ final class DashboardWidgets {
     private static final int[][] AIRFLOW_SIZES = {{1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1}, {3, 2}, {4, 2}, {5, 2}};
     private static final int[][] MEDIA_SIZES = {{2, 1}, {3, 1}, {4, 1}, {2, 2}, {3, 2}, {4, 2}, {5, 2}};
 
+    static final String CAT_SENSORS = "Показания и датчики";
+    static final String CAT_CLIMATE = "Обогревы и климат";
+    static final String CAT_VEHICLE = "Управление автомобилем";
+    static final String CAT_MEDIA   = "Мультимедиа и голос";
+    static final String CAT_SYSTEM  = "Система и навигация";
+
+    static final String[] CATEGORIES = {
+            CAT_SENSORS, CAT_CLIMATE, CAT_VEHICLE, CAT_MEDIA, CAT_SYSTEM
+    };
+
     static final WidgetDef[] CATALOG = {
-            new WidgetDef("settings", "Настройки", "Открыть настройки (нельзя удалить)", Icon.SETTINGS, 1, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("apps", "Приложения", "Все приложения ГУ и файловый менеджер", Icon.APPS, 1, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("stock_home", "Экран Geely", "Перейти на штатный экран Geely", Icon.HOME, 1, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("car_status", "Заряд", "Заряд батареи и реальный прогноз пробега", Icon.BATTERY, 4, 2, 2, 2, CARD_SIZES),
-            new WidgetDef("trip", "Суточный пробег", "Пробег и расход за сутки с кнопкой сброса", Icon.TRIP, 3, 2, 2, 1, SPEED_SIZES),
-            new WidgetDef("speed", "Скорость", "Текущая скорость автомобиля (км/ч)", Icon.SPEED, 2, 2, 2, 1, SPEED_SIZES),
-            new WidgetDef("clock", "Часы", "Текущее время, день недели и дата", Icon.CLOCK, 3, 2, 2, 1, CLOCK_SIZES),
-            new WidgetDef("seat_heat", "Подогрев сидений", "Подогрев сидений: уровни 0..3", Icon.SEAT_HEAT, 4, 2, 2, 2, CARD_SIZES),
-            new WidgetDef("hvac_power", "Обдув", "Включение и выключение климата", Icon.FAN, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("hvac_airflow", "Поток воздуха", "Направление обдува: лицо, ноги, стекло", Icon.AIR_FACE_FEET, 4, 1, 1, 1, AIRFLOW_SIZES),
-            new WidgetDef("hvac_ac", "A/C", "Включение и выключение кондиционера", Icon.AC, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("hvac_defrost", "Лобовое", "Максимальный обдув переднего стекла", Icon.FRONT_DEFROST, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("hvac_rear_defrost", "Заднее", "Обогрев заднего стекла", Icon.REAR_DEFROST, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("hvac_front_heat", "Обогрев лоб.", "Электроподогрев переднего стекла", Icon.FRONT_HEAT, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("wheel_heat", "Руль", "Обогрев руля", Icon.WHEEL_HEAT, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("drive_mode", "Режим езды", "ECO, Комфорт или Спорт", Icon.DRIVE_SPORT, 3, 1, 1, 1, MODE_SIZES),
-            new WidgetDef("regen_mode", "Рекуперация", "Слабая, средняя или сильная рекуперация", Icon.REGEN, 3, 1, 1, 1, MODE_SIZES),
-            new WidgetDef("carplay", "CarPlay", "Быстрый переход в Apple CarPlay", Icon.CARPLAY, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("media", "Музыка", "Обложка, трек и управление воспроизведением", Icon.MUSIC, 3, 2, 2, 1, MEDIA_SIZES),
-            new WidgetDef("voice", "Голос", "Голосовое управление (офлайн Vosk)", Icon.MIC, 1, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("trunk_front", "Перед. багажник", "Открыть передний багажник (в паркинге)", Icon.TRUNK_FRONT, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("trunk_rear", "Задн. багажник", "Открыть задний багажник (в паркинге)", Icon.TRUNK_REAR, 2, 1, 1, 1, TILE_SIZES),
-            new WidgetDef("door_lock", "Замок", "Статус замков дверей (только чтение)", Icon.LOCK_CLOSED, 2, 1, 1, 1, TILE_SIZES)
+            // Показания и датчики
+            new WidgetDef("car_status", "Заряд", "Заряд батареи и реальный прогноз пробега", CAT_SENSORS, Icon.BATTERY, 4, 2, 2, 2, CARD_SIZES),
+            new WidgetDef("trip", "Суточный пробег", "Пробег и расход за сутки с кнопкой сброса", CAT_SENSORS, Icon.TRIP, 3, 2, 2, 1, SPEED_SIZES),
+            new WidgetDef("speed", "Скорость", "Текущая скорость автомобиля (км/ч)", CAT_SENSORS, Icon.SPEED, 2, 2, 2, 1, SPEED_SIZES),
+            new WidgetDef("clock", "Часы", "Текущее время, день недели и дата", CAT_SENSORS, Icon.CLOCK, 3, 2, 2, 1, CLOCK_SIZES),
+            // Обогревы и климат
+            new WidgetDef("seat_heat", "Подогрев сидений", "Подогрев сидений: уровни 0..3", CAT_CLIMATE, Icon.SEAT_HEAT, 4, 2, 2, 2, CARD_SIZES),
+            new WidgetDef("wheel_heat", "Руль", "Обогрев руля", CAT_CLIMATE, Icon.WHEEL_HEAT, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("hvac_front_heat", "Обогрев лоб.", "Электроподогрев переднего стекла", CAT_CLIMATE, Icon.FRONT_HEAT, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("hvac_defrost", "Лобовое", "Максимальный обдув переднего стекла", CAT_CLIMATE, Icon.FRONT_DEFROST, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("hvac_rear_defrost", "Заднее", "Обогрев заднего стекла", CAT_CLIMATE, Icon.REAR_DEFROST, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("hvac_power", "Обдув", "Включение и выключение климата", CAT_CLIMATE, Icon.FAN, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("hvac_airflow", "Поток воздуха", "Направление обдува: лицо, ноги, стекло", CAT_CLIMATE, Icon.AIR_FACE_FEET, 4, 1, 1, 1, AIRFLOW_SIZES),
+            new WidgetDef("hvac_ac", "A/C", "Включение и выключение кондиционера", CAT_CLIMATE, Icon.AC, 2, 1, 1, 1, TILE_SIZES),
+            // Управление автомобилем
+            new WidgetDef("drive_mode", "Режим езды", "ECO, Комфорт или Спорт", CAT_VEHICLE, Icon.DRIVE_SPORT, 3, 1, 1, 1, MODE_SIZES),
+            new WidgetDef("regen_mode", "Рекуперация", "Слабая, средняя или сильная рекуперация", CAT_VEHICLE, Icon.REGEN, 3, 1, 1, 1, MODE_SIZES),
+            new WidgetDef("trunk_front", "Перед. багажник", "Открыть передний багажник (в паркинге)", CAT_VEHICLE, Icon.TRUNK_FRONT, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("trunk_rear", "Задн. багажник", "Открыть задний багажник (в паркинге)", CAT_VEHICLE, Icon.TRUNK_REAR, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("door_lock", "Замок", "Статус замков дверей (только чтение)", CAT_VEHICLE, Icon.LOCK_CLOSED, 2, 1, 1, 1, TILE_SIZES),
+            // Мультимедиа и голос
+            new WidgetDef("media", "Музыка", "Обложка, трек и управление воспроизведением", CAT_MEDIA, Icon.MUSIC, 3, 2, 2, 1, MEDIA_SIZES),
+            new WidgetDef("carplay", "CarPlay", "Быстрый переход в Apple CarPlay", CAT_MEDIA, Icon.CARPLAY, 2, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("voice", "Голос", "Голосовое управление (офлайн Vosk)", CAT_MEDIA, Icon.MIC, 1, 1, 1, 1, TILE_SIZES),
+            // Система и навигация
+            new WidgetDef("apps", "Приложения", "Все приложения ГУ и файловый менеджер", CAT_SYSTEM, Icon.APPS, 1, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("settings", "Настройки", "Открыть настройки (нельзя удалить)", CAT_SYSTEM, Icon.SETTINGS, 1, 1, 1, 1, TILE_SIZES),
+            new WidgetDef("stock_home", "Экран Geely", "Перейти на штатный экран Geely", CAT_SYSTEM, Icon.HOME, 1, 1, 1, 1, TILE_SIZES)
     };
 
     static boolean isProtectedWidget(String id) {

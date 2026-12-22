@@ -2316,27 +2316,40 @@ public class MainActivity extends Activity implements Callbacks {
         gridTitle.setPadding(0, dp(22), 0, dp(10));
         col.addView(gridTitle);
 
-        // Compact 3xN tile grid: icon + title, tap toggles widget on/off (size is adjusted on home screen)
+        // Grouped 3xN tile grid by category: icon + title, tap toggles widget on/off
         int cols = 3;
-        int total = DashboardWidgets.CATALOG.length;
-        for (int i = 0; i < total; i += cols) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(112));
-            if (i > 0) rlp.topMargin = dp(10);
-            for (int c = 0; c < cols; c++) {
-                int idx = i + c;
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-                if (c > 0) clp.leftMargin = dp(10);
-                if (idx < total) {
-                    row.addView(buildWidgetGridTile(DashboardWidgets.CATALOG[idx]), clp);
-                } else {
-                    row.addView(new View(this), clp);
-                }
+        for (int g = 0; g < DashboardWidgets.CATEGORIES.length; g++) {
+            String cat = DashboardWidgets.CATEGORIES[g];
+            List<WidgetDef> items = new ArrayList<>();
+            for (WidgetDef d : DashboardWidgets.CATALOG) {
+                if (cat.equals(d.category)) items.add(d);
             }
-            col.addView(row, rlp);
+            if (items.isEmpty()) continue;
+
+            TextView catHdr = label(cat, 17, AppTheme.GEELY_BLUE, true);
+            catHdr.setPadding(dp(2), g == 0 ? dp(4) : dp(18), 0, dp(8));
+            col.addView(catHdr);
+
+            int total = items.size();
+            for (int i = 0; i < total; i += cols) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(112));
+                if (i > 0) rlp.topMargin = dp(10);
+                for (int c = 0; c < cols; c++) {
+                    int idx = i + c;
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                    if (c > 0) clp.leftMargin = dp(10);
+                    if (idx < total) {
+                        row.addView(buildWidgetGridTile(items.get(idx)), clp);
+                    } else {
+                        row.addView(new View(this), clp);
+                    }
+                }
+                col.addView(row, rlp);
+            }
         }
 
         col.addView(buildWidgetStyleCard());
