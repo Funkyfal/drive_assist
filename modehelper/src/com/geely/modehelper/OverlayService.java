@@ -954,6 +954,18 @@ public class OverlayService extends Service {
         lastIgnForFheat = ignition;
         lastGearForFheat = gear;
 
+        // Auto-enable Wi-Fi on car wake / ignition READY when user enabled the toggle
+        if (cfg(b, "auto_wifi") == 1 && (wokeUp || ignReadyNow) && !StealthMode.isActive(this)) {
+            new Thread(() -> {
+                try {
+                    getContentResolver().call(HELPER, "wifi_set", "on", null);
+                    Log.i(TAG, "auto_wifi: enabled Wi-Fi on wake/ignition");
+                } catch (Throwable t) {
+                    Log.w(TAG, "auto_wifi: enable failed: " + t);
+                }
+            }, "auto-wifi").start();
+        }
+
         if (blockAutoFheat) {
             if (wokeUp || unlockedNow || drvOpenedNow || ignReadyNow || shiftedDriveNow) {
                 suppressFheatUntilMs = Math.max(suppressFheatUntilMs, nowMono + 15_000L);

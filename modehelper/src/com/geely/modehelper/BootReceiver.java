@@ -59,6 +59,12 @@ public class BootReceiver extends BroadcastReceiver {
                 AdbControl.setIndefinite(ctx.getApplicationContext(), wantAdb);
                 Log.i(CarMode.TAG, "boot adb set indefinite: " + wantAdb);
             } catch (Throwable t) { Log.w(CarMode.TAG, "boot adb sync failed: " + t); }
+            try {
+                if (OverlayConfig.of(ctx).get("auto_wifi") == 1) {
+                    WifiControl.setEnabled(ctx.getApplicationContext(), true);
+                    Log.i(CarMode.TAG, "boot auto_wifi: enabled Wi-Fi");
+                }
+            } catch (Throwable t) { Log.w(CarMode.TAG, "boot auto_wifi failed: " + t); }
         }
 
         // Ensure OverlayService comes back after MY_PACKAGE_REPLACED (unless in Service Mode)

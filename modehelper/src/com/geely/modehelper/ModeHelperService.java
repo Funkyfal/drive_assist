@@ -109,6 +109,11 @@ public class ModeHelperService extends Service {
                 Log.i(TAG, "power state " + state);
                 if (state == PowerWatch.SUSPEND_EXIT) {
                     WirelessCarplay.onCarWake(getApplicationContext());
+                    if (!StealthMode.isActive(getApplicationContext())
+                            && OverlayConfig.of(getApplicationContext()).get("auto_wifi") == 1) {
+                        WifiControl.setEnabled(getApplicationContext(), true);
+                        Log.i(TAG, "power wake auto_wifi: enabled Wi-Fi");
+                    }
                 }
             });
             Log.i(TAG, "power watch: " + (ok ? "registered" : "no power manager"));

@@ -3263,10 +3263,37 @@ public class MainActivity extends Activity implements Callbacks {
         col.addView(buildInteractiveStatusBarCard());
         col.addView(buildOverlayTogglesCard());
         col.addView(buildAutoFrontHeatCard());
+        col.addView(buildAutoWifiCard());
         col.addView(buildAdbToggleCard());
         col.addView(buildDebugCaptureCard());
         scroll.addView(col);
         return scroll;
+    }
+
+    private View buildAutoWifiCard() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(AppTheme.rounded(this, AppTheme.settingsPanel, 14));
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        box.setLayoutParams(lp);
+
+        final Switch wifiAutoSw = AppTheme.createSwitch(this);
+        wifiAutoSw.setOnCheckedChangeListener((v, checked) -> {
+            if (!updatingControls) setOverlayFlag("auto_wifi", checked);
+        });
+        box.addView(buildGeelyToggleRow(
+                "Автовключение Wi-Fi после запуска авто",
+                "Автоматически включает Wi-Fi на ГУ при пробуждении и запуске автомобиля (чтобы машина сама цеплялась к раздаче телефона или домашней сети).",
+                wifiAutoSw));
+
+        modalSyncers.add(() -> {
+            boolean on = lastStatus != null && lastStatus.getInt("cfg_auto_wifi", 0) == 1;
+            wifiAutoSw.setChecked(on);
+        });
+        return box;
     }
 
     private View buildAdbToggleCard() {

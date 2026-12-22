@@ -99,6 +99,7 @@ final class Strings {
         add("Мультимедиа и голос", "Мультымедыя і голас", "Media & Voice");
         add("Система и навигация", "Сістэма і навігацыя", "System & Navigation");
         add("Язык интерфейса", "Мова інтэрфейсу", "Interface Language");
+        add("Автовключение Wi-Fi после запуска авто", "Аўтаўключэнне Wi-Fi пасля запуску аўто", "Auto-Enable Wi-Fi on Car Start");
         add("Переключение языка применяется мгновенно ко всем виджетам и настройкам.",
             "Пераключэнне мовы адразу прымяняецца да ўсіх віджэтаў і налад.",
             "Language switches instantly across all widgets and settings.");
