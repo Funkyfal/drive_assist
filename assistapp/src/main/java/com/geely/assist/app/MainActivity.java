@@ -136,6 +136,9 @@ public class MainActivity extends Activity implements Callbacks {
     private boolean modalOpen;
     private final List<Runnable> modalSyncers = new ArrayList<>();
     private boolean updatingControls;
+    private Boolean builtForDark = null;
+    private boolean rebuildingUi = false;
+    private int lastConfigNight = android.content.res.Configuration.UI_MODE_NIGHT_UNDEFINED;
     private String lastCpWirelessMsg = "";
 
     private static final String KEY_CLOUD_STATUS = "cloud_status";
@@ -259,11 +262,15 @@ public class MainActivity extends Activity implements Callbacks {
     }
 
     private void buildContentTree() {
-        stopJiggleAnimations();
-        modalSyncers.clear();
-        lastRenderedBtDevices = null;
-        lastRenderedTargetMac = null;
-        lastQrUrl = "";
+        rebuildingUi = true;
+        try {
+            AppTheme.resolve();
+            builtForDark = AppTheme.dark;
+            stopJiggleAnimations();
+            modalSyncers.clear();
+            lastRenderedBtDevices = null;
+            lastRenderedTargetMac = null;
+            lastQrUrl = "";
 
         rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(AppTheme.bg);
@@ -352,12 +359,15 @@ public class MainActivity extends Activity implements Callbacks {
         obp.topMargin = dp(20);
         rootFrame.addView(otaBanner, obp);
 
-        setContentView(rootFrame);
-        rebuildGrid();
-        syncAccessGate();
-        if (editMode) setEditMode(true);
-        if (modalOpen) syncModal();
-        Strings.translateTree(rootFrame);
+            setContentView(rootFrame);
+            rebuildGrid();
+            syncAccessGate();
+            if (editMode) setEditMode(true);
+            if (modalOpen) syncModal();
+            Strings.translateTree(rootFrame);
+        } finally {
+            rebuildingUi = false;
+        }
     }
 
     private void syncSystemDarkFromConfig(android.content.res.Configuration cfg, boolean rebuildIfChanged) {
@@ -365,19 +375,30 @@ public class MainActivity extends Activity implements Callbacks {
         int night = cfg.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
         if (night == android.content.res.Configuration.UI_MODE_NIGHT_YES
                 || night == android.content.res.Configuration.UI_MODE_NIGHT_NO) {
+            lastConfigNight = night;
             boolean isDark = (night == android.content.res.Configuration.UI_MODE_NIGHT_YES);
-            if (AppTheme.updateCarDark(isDark) && rebuildIfChanged) {
-                rebuildUiForTheme();
+            AppTheme.updateCarDark(isDark);
+            if (rebuildIfChanged) {
+                ensureThemeMatchesBuiltUi();
             }
+        }
+    }
+
+    private void ensureThemeMatchesBuiltUi() {
+        if (rebuildingUi) return;
+        if (builtForDark == null || builtForDark != AppTheme.dark) {
+            rebuildUiForTheme();
         }
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        syncSystemDarkFromConfig(newConfig, true);
+        syncSystemDarkFromConfig(newConfig, false);
+        ui.post(this::ensureThemeMatchesBuiltUi);
     }
 
     private void rebuildUiForTheme() {
+        if (rebuildingUi) return;
         buildContentTree();
     }
 
@@ -1217,14 +1238,20 @@ public class MainActivity extends Activity implements Callbacks {
         if (seat != null) lastSeat = seat;
         if (status != null) {
             lastStatus = status;
-            int uiNight = getResources().getConfiguration().uiMode
-                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-            boolean carDarkNow = (uiNight == android.content.res.Configuration.UI_MODE_NIGHT_YES)
-                    || (uiNight != android.content.res.Configuration.UI_MODE_NIGHT_NO
-                        && status.getBoolean("dark", true));
-            if (AppTheme.updateCarDark(carDarkNow)) {
-                rebuildUiForTheme();
-                return;
+            if (!rebuildingUi) {
+                int uiNight = getResources().getConfiguration().uiMode
+                        & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+                if (uiNight == android.content.res.Configuration.UI_MODE_NIGHT_UNDEFINED) {
+                    uiNight = lastConfigNight;
+                }
+                boolean carDarkNow = (uiNight == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+                        || (uiNight != android.content.res.Configuration.UI_MODE_NIGHT_NO
+                            && status.getBoolean("dark", true));
+                AppTheme.updateCarDark(carDarkNow);
+                if (builtForDark == null || builtForDark != AppTheme.dark) {
+                    rebuildUiForTheme();
+                    return;
+                }
             }
         }
 
@@ -2219,6 +2246,7 @@ public class MainActivity extends Activity implements Callbacks {
         }
 
         modalSyncers.add(() -> {
+            fullscreen.setBackgroundColor(AppTheme.settingsBg);
             if (activeSettingsTab < 0 || activeSettingsTab >= pages.length) activeSettingsTab = 0;
             for (int i = 0; i < pages.length; i++) {
                 boolean sel = (i == activeSettingsTab);
@@ -4023,6 +4051,8 @@ public class MainActivity extends Activity implements Callbacks {
 
     private void openModal() {
         if (editMode) setEditMode(false);
+        syncSystemDarkFromConfig(getResources().getConfiguration(), false);
+        ensureThemeMatchesBuiltUi();
         modalOpen = true;
         syncModal();
         modalBackdrop.setVisibility(View.VISIBLE);
@@ -4400,6 +4430,10 @@ public class MainActivity extends Activity implements Callbacks {
     }
 
     private void syncModal() {
+        if (!rebuildingUi && (builtForDark == null || builtForDark != AppTheme.dark)) {
+            rebuildUiForTheme();
+            return;
+        }
         updatingControls = true;
         for (Runnable r : modalSyncers) r.run();
         Strings.translateTree(modalBackdrop);
