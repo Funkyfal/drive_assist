@@ -136,6 +136,9 @@ public class MainActivity extends Activity implements Callbacks {
     private boolean modalOpen;
     private final List<Runnable> modalSyncers = new ArrayList<>();
     private boolean updatingControls;
+    private Boolean builtForDark = null;
+    private boolean rebuildingUi = false;
+    private int lastConfigNight = android.content.res.Configuration.UI_MODE_NIGHT_UNDEFINED;
     private String lastCpWirelessMsg = "";
 
     private static final String KEY_CLOUD_STATUS = "cloud_status";
@@ -259,11 +262,15 @@ public class MainActivity extends Activity implements Callbacks {
     }
 
     private void buildContentTree() {
-        stopJiggleAnimations();
-        modalSyncers.clear();
-        lastRenderedBtDevices = null;
-        lastRenderedTargetMac = null;
-        lastQrUrl = "";
+        rebuildingUi = true;
+        try {
+            AppTheme.resolve();
+            builtForDark = AppTheme.dark;
+            stopJiggleAnimations();
+            modalSyncers.clear();
+            lastRenderedBtDevices = null;
+            lastRenderedTargetMac = null;
+            lastQrUrl = "";
 
         rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(AppTheme.bg);
@@ -352,12 +359,15 @@ public class MainActivity extends Activity implements Callbacks {
         obp.topMargin = dp(20);
         rootFrame.addView(otaBanner, obp);
 
-        setContentView(rootFrame);
-        rebuildGrid();
-        syncAccessGate();
-        if (editMode) setEditMode(true);
-        if (modalOpen) syncModal();
-        Strings.translateTree(rootFrame);
+            setContentView(rootFrame);
+            rebuildGrid();
+            syncAccessGate();
+            if (editMode) setEditMode(true);
+            if (modalOpen) syncModal();
+            Strings.translateTree(rootFrame);
+        } finally {
+            rebuildingUi = false;
+        }
     }
 
     private void syncSystemDarkFromConfig(android.content.res.Configuration cfg, boolean rebuildIfChanged) {
@@ -365,19 +375,30 @@ public class MainActivity extends Activity implements Callbacks {
         int night = cfg.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
         if (night == android.content.res.Configuration.UI_MODE_NIGHT_YES
                 || night == android.content.res.Configuration.UI_MODE_NIGHT_NO) {
+            lastConfigNight = night;
             boolean isDark = (night == android.content.res.Configuration.UI_MODE_NIGHT_YES);
-            if (AppTheme.updateCarDark(isDark) && rebuildIfChanged) {
-                rebuildUiForTheme();
+            AppTheme.updateCarDark(isDark);
+            if (rebuildIfChanged) {
+                ensureThemeMatchesBuiltUi();
             }
+        }
+    }
+
+    private void ensureThemeMatchesBuiltUi() {
+        if (rebuildingUi) return;
+        if (builtForDark == null || builtForDark != AppTheme.dark) {
+            rebuildUiForTheme();
         }
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        syncSystemDarkFromConfig(newConfig, true);
+        syncSystemDarkFromConfig(newConfig, false);
+        ui.post(this::ensureThemeMatchesBuiltUi);
     }
 
     private void rebuildUiForTheme() {
+        if (rebuildingUi) return;
         buildContentTree();
     }
 
@@ -717,6 +738,34 @@ public class MainActivity extends Activity implements Callbacks {
         } catch (Throwable t) {
             try { startService(svc); } catch (Throwable ignored) { }
         }
+    }
+
+    @Override public void onToggleWiperService(boolean on) {
+        if (editMode) return;
+        io.execute(() -> {
+            Bundle st = null;
+            try {
+                Bundle ex = new Bundle();
+                ex.putBoolean("on", on);
+                st = getContentResolver().call(HELPER, "wiper_service", on ? "1" : "0", ex);
+            } catch (Throwable ignored) { }
+            Bundle fSt = st;
+            ui.post(() -> {
+                if (fSt != null) {
+                    String res = fSt.getString("wiper_result", "");
+                    if ("not_parked".equals(res)) {
+                        android.widget.Toast.makeText(this,
+                                Strings.tr("Сервисный режим дворников доступен только в паркинге (P)"),
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    } else if ("ok".equals(res)) {
+                        android.widget.Toast.makeText(this,
+                                Strings.tr(on ? "Дворники переведены в сервисный режим" : "Дворники возвращены в обычное положение"),
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    render(fSt, null);
+                }
+            });
+        });
     }
 
     @Override public void onOpenTrunk(String which) {
@@ -1189,14 +1238,20 @@ public class MainActivity extends Activity implements Callbacks {
         if (seat != null) lastSeat = seat;
         if (status != null) {
             lastStatus = status;
-            int uiNight = getResources().getConfiguration().uiMode
-                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-            boolean carDarkNow = (uiNight == android.content.res.Configuration.UI_MODE_NIGHT_YES)
-                    || (uiNight != android.content.res.Configuration.UI_MODE_NIGHT_NO
-                        && status.getBoolean("dark", true));
-            if (AppTheme.updateCarDark(carDarkNow)) {
-                rebuildUiForTheme();
-                return;
+            if (!rebuildingUi) {
+                int uiNight = getResources().getConfiguration().uiMode
+                        & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+                if (uiNight == android.content.res.Configuration.UI_MODE_NIGHT_UNDEFINED) {
+                    uiNight = lastConfigNight;
+                }
+                boolean carDarkNow = (uiNight == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+                        || (uiNight != android.content.res.Configuration.UI_MODE_NIGHT_NO
+                            && status.getBoolean("dark", true));
+                AppTheme.updateCarDark(carDarkNow);
+                if (builtForDark == null || builtForDark != AppTheme.dark) {
+                    rebuildUiForTheme();
+                    return;
+                }
             }
         }
 
@@ -2191,6 +2246,7 @@ public class MainActivity extends Activity implements Callbacks {
         }
 
         modalSyncers.add(() -> {
+            fullscreen.setBackgroundColor(AppTheme.settingsBg);
             if (activeSettingsTab < 0 || activeSettingsTab >= pages.length) activeSettingsTab = 0;
             for (int i = 0; i < pages.length; i++) {
                 boolean sel = (i == activeSettingsTab);
@@ -2316,27 +2372,40 @@ public class MainActivity extends Activity implements Callbacks {
         gridTitle.setPadding(0, dp(22), 0, dp(10));
         col.addView(gridTitle);
 
-        // Compact 3xN tile grid: icon + title, tap toggles widget on/off (size is adjusted on home screen)
+        // Grouped 3xN tile grid by category: icon + title, tap toggles widget on/off
         int cols = 3;
-        int total = DashboardWidgets.CATALOG.length;
-        for (int i = 0; i < total; i += cols) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(112));
-            if (i > 0) rlp.topMargin = dp(10);
-            for (int c = 0; c < cols; c++) {
-                int idx = i + c;
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-                if (c > 0) clp.leftMargin = dp(10);
-                if (idx < total) {
-                    row.addView(buildWidgetGridTile(DashboardWidgets.CATALOG[idx]), clp);
-                } else {
-                    row.addView(new View(this), clp);
-                }
+        for (int g = 0; g < DashboardWidgets.CATEGORIES.length; g++) {
+            String cat = DashboardWidgets.CATEGORIES[g];
+            List<WidgetDef> items = new ArrayList<>();
+            for (WidgetDef d : DashboardWidgets.CATALOG) {
+                if (cat.equals(d.category)) items.add(d);
             }
-            col.addView(row, rlp);
+            if (items.isEmpty()) continue;
+
+            TextView catHdr = label(cat, 17, AppTheme.GEELY_BLUE, true);
+            catHdr.setPadding(dp(2), g == 0 ? dp(4) : dp(18), 0, dp(8));
+            col.addView(catHdr);
+
+            int total = items.size();
+            for (int i = 0; i < total; i += cols) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(112));
+                if (i > 0) rlp.topMargin = dp(10);
+                for (int c = 0; c < cols; c++) {
+                    int idx = i + c;
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                    if (c > 0) clp.leftMargin = dp(10);
+                    if (idx < total) {
+                        row.addView(buildWidgetGridTile(items.get(idx)), clp);
+                    } else {
+                        row.addView(new View(this), clp);
+                    }
+                }
+                col.addView(row, rlp);
+            }
         }
 
         col.addView(buildWidgetStyleCard());
@@ -3250,10 +3319,37 @@ public class MainActivity extends Activity implements Callbacks {
         col.addView(buildInteractiveStatusBarCard());
         col.addView(buildOverlayTogglesCard());
         col.addView(buildAutoFrontHeatCard());
+        col.addView(buildAutoWifiCard());
         col.addView(buildAdbToggleCard());
         col.addView(buildDebugCaptureCard());
         scroll.addView(col);
         return scroll;
+    }
+
+    private View buildAutoWifiCard() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(AppTheme.rounded(this, AppTheme.settingsPanel, 14));
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        box.setLayoutParams(lp);
+
+        final Switch wifiAutoSw = AppTheme.createSwitch(this);
+        wifiAutoSw.setOnCheckedChangeListener((v, checked) -> {
+            if (!updatingControls) setOverlayFlag("auto_wifi", checked);
+        });
+        box.addView(buildGeelyToggleRow(
+                "Автовключение Wi-Fi после запуска авто",
+                "Автоматически включает Wi-Fi на ГУ при пробуждении и запуске автомобиля (чтобы машина сама цеплялась к раздаче телефона или домашней сети).",
+                wifiAutoSw));
+
+        modalSyncers.add(() -> {
+            boolean on = lastStatus != null && lastStatus.getInt("cfg_auto_wifi", 0) == 1;
+            wifiAutoSw.setChecked(on);
+        });
+        return box;
     }
 
     private View buildAdbToggleCard() {
@@ -3955,6 +4051,8 @@ public class MainActivity extends Activity implements Callbacks {
 
     private void openModal() {
         if (editMode) setEditMode(false);
+        syncSystemDarkFromConfig(getResources().getConfiguration(), false);
+        ensureThemeMatchesBuiltUi();
         modalOpen = true;
         syncModal();
         modalBackdrop.setVisibility(View.VISIBLE);
@@ -4332,6 +4430,10 @@ public class MainActivity extends Activity implements Callbacks {
     }
 
     private void syncModal() {
+        if (!rebuildingUi && (builtForDark == null || builtForDark != AppTheme.dark)) {
+            rebuildUiForTheme();
+            return;
+        }
         updatingControls = true;
         for (Runnable r : modalSyncers) r.run();
         Strings.translateTree(modalBackdrop);

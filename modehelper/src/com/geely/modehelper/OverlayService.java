@@ -111,6 +111,8 @@ public class OverlayService extends Service {
     private long lastPollForFheatMs = 0L;
     private long suppressFheatUntilMs = 0L;
     private long lastFheatOffSentMs = 0L;
+    private long autoWifiUntilMs = 0L;
+    private long lastAutoWifiTryMs = 0L;
     private String pausedByDoorPkg = "";
     private long pausedByDoorAtMs = 0L;
     private final Runnable stopAvasTestTask = this::stopAvasLoop;
@@ -953,6 +955,28 @@ public class OverlayService extends Service {
         lastPollForFheatMs = nowMono;
         lastIgnForFheat = ignition;
         lastGearForFheat = gear;
+
+        // Auto-enable Wi-Fi on car wake / unlock / door open / ignition READY when user enabled the toggle.
+        // Keep a 15s window because the stock head unit may briefly drop Wi-Fi right after waking from sleep.
+        if (cfg(b, "auto_wifi") == 1 && !StealthMode.isActive(this)) {
+            if (wokeUp || ignReadyNow || unlockedNow || drvOpenedNow) {
+                autoWifiUntilMs = Math.max(autoWifiUntilMs, nowMono + 15_000L);
+            }
+            if (nowMono <= autoWifiUntilMs && !b.getBoolean("wifi_enabled", false)
+                    && (nowMono - lastAutoWifiTryMs) >= 2_500L) {
+                lastAutoWifiTryMs = nowMono;
+                new Thread(() -> {
+                    try {
+                        getContentResolver().call(HELPER, "wifi_toggle", "on", null);
+                        Log.i(TAG, "auto_wifi: enabled Wi-Fi on wake/ignition");
+                    } catch (Throwable t) {
+                        Log.w(TAG, "auto_wifi: enable failed: " + t);
+                    }
+                }, "auto-wifi").start();
+            }
+        } else {
+            autoWifiUntilMs = 0L;
+        }
 
         if (blockAutoFheat) {
             if (wokeUp || unlockedNow || drvOpenedNow || ignReadyNow || shiftedDriveNow) {

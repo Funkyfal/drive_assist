@@ -93,7 +93,18 @@ final class Strings {
             "Curated app store (YouTube, Yandex Music, Spotify, etc.) with one-tap silent installation.");
 
         // ---- Language & System ----
+        add("Показания и датчики", "Паказанні і датчыкі", "Readings & Sensors");
+        add("Обогревы и климат", "Абаграванне і клімат", "Heaters & Climate");
+        add("Управление автомобилем", "Кіраванне аўтамабілем", "Vehicle Controls");
+        add("Мультимедиа и голос", "Мультымедыя і голас", "Media & Voice");
+        add("Система и навигация", "Сістэма і навігацыя", "System & Navigation");
         add("Язык интерфейса", "Мова інтэрфейсу", "Interface Language");
+        add("Автовключение Wi-Fi после запуска авто", "Аўтаўключэнне Wi-Fi пасля запуску аўто", "Auto-Enable Wi-Fi on Car Start");
+        add("Дворники", "Шклоачышчальнікі", "Wipers");
+        add("Сервисный режим стеклоочистителей (в паркинге)", "Сэрвісны рэжым шклоачышчальнікаў (у паркінгу)", "Wiper service position (in Park)");
+        add("Сервисный режим дворников доступен только в паркинге (P)", "Сэрвісны рэжым шклоачышчальнікаў даступны толькі ў паркінгу (P)", "Wiper service mode is only available in Park (P)");
+        add("Дворники переведены в сервисный режим", "Шклоачышчальнікі пераведзены ў сэрвісны рэжым", "Wipers moved to service position");
+        add("Дворники возвращены в обычное положение", "Шклоачышчальнікі вернуты ў звычайнае становішча", "Wipers returned to normal position");
         add("Переключение языка применяется мгновенно ко всем виджетам и настройкам.",
             "Пераключэнне мовы адразу прымяняецца да ўсіх віджэтаў і налад.",
             "Language switches instantly across all widgets and settings.");
